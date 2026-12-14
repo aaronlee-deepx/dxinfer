@@ -14,7 +14,11 @@ option(DXINFER_BUILD_EXAMPLES "Build demo_blocking / demo_callback" ON)
 option(DXINFER_BUILD_TESTS "Build host unit tests (no NPU needed)" ON)
 set(DXRT_INSTALLED_DIR "/usr/local" CACHE PATH "dx_rt install prefix")
 
-add_compile_options(-Wall -Wextra)
+if(MSVC)                              # portable warning flags (Windows build is a later project)
+  add_compile_options(/W4)
+else()
+  add_compile_options(-Wall -Wextra)
+endif()
 find_package(Threads REQUIRED)
 
 # rapidjson (header-only) ships with dx_rt; used by the .dxnn task-graph reader
@@ -65,12 +69,64 @@ if(DXINFER_BUILD_MULTI_MODEL)
   endif()
 endif()
 
+# examples/common: dxpipe, the light stage/pipeline framework shared by streaming examples.
+# dxinfer_pipeline_core: no OpenCV, no dx-runtime (only the dx-runtime-free dxinfer_core) - host unit-tested.
+add_library(dxinfer_pipeline_core STATIC
+  examples/common/pipeline/geometry.cpp
+  examples/common/pipeline/element.cpp
+  examples/common/pipeline/pipeline.cpp)
+target_include_directories(dxinfer_pipeline_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
+target_link_libraries(dxinfer_pipeline_core PUBLIC dxinfer_core Threads::Threads)
+
+# dxinfer_models_core: model decoders ported from dx_app (no OpenCV, no dx-runtime) - host unit-tested.
+add_library(dxinfer_models_core STATIC examples/common/models/yolov8_decode.cpp)
+target_link_libraries(dxinfer_models_core PUBLIC dxinfer_pipeline_core)
+
+# dxinfer_pipeline: the OpenCV / dx-runtime elements (video source, preprocess, infer, postprocess,
+# render, display) and the yolov8 model plug-ins, plus examples/multi_net_stream.
+# Needs OpenCV (core, imgproc, videoio, highgui); skipped with a message when it is not installed.
+option(DXINFER_BUILD_MULTI_NET_STREAM "Build examples/multi_net_stream (needs OpenCV videoio + highgui)" ON)
+if(DXINFER_BUILD_MULTI_NET_STREAM)
+  find_package(OpenCV QUIET COMPONENTS core imgproc videoio highgui)
+  if(OpenCV_FOUND)
+    add_library(dxinfer_pipeline STATIC
+      examples/common/models/yolov8_models.cpp
+      examples/common/elements/video_source.cpp
+      examples/common/elements/preprocess.cpp
+      examples/common/elements/infer.cpp
+      examples/common/elements/postprocess.cpp
+      examples/common/elements/render.cpp
+      examples/common/elements/display.cpp)
+    target_include_directories(dxinfer_pipeline SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(dxinfer_pipeline PUBLIC dxinfer dxinfer_models_core ${OpenCV_LIBS})
+
+    add_executable(multi_net_stream examples/multi_net_stream/main.cpp)
+    target_link_libraries(multi_net_stream PRIVATE dxinfer_pipeline)
+
+    if(DXINFER_BUILD_TESTS)
+      add_executable(test_pipeline_elements tests/test_pipeline_elements.cpp)
+      target_link_libraries(test_pipeline_elements PRIVATE dxinfer_pipeline)
+      add_test(NAME test_pipeline_elements COMMAND test_pipeline_elements WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    endif()
+  else()
+    message(STATUS "multi_net_stream skipped: OpenCV videoio/highgui not found (sudo apt install libopencv-dev)")
+  endif()
+endif()
+
 if(DXINFER_BUILD_TESTS)
   enable_testing()
   # multi-model demo: OpenCV-free post-processing (examples/multi_model/postprocess.*)
   add_executable(test_multi_model_post tests/test_multi_model_post.cpp examples/multi_model/postprocess.cpp)
   target_include_directories(test_multi_model_post PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/multi_model)
   add_test(NAME test_multi_model_post COMMAND test_multi_model_post)
+  foreach(t test_pipeline_queue test_pipeline_flow test_pipeline_timing)
+    add_executable(${t} tests/${t}.cpp)
+    target_link_libraries(${t} PRIVATE dxinfer_pipeline_core)
+    add_test(NAME ${t} COMMAND ${t})
+  endforeach()
+  add_executable(test_yolov8_decode tests/test_yolov8_decode.cpp)
+  target_link_libraries(test_yolov8_decode PRIVATE dxinfer_models_core)
+  add_test(NAME test_yolov8_decode COMMAND test_yolov8_decode)
   foreach(t test_reorder_buffer test_buffer_pool test_stats test_result test_pool_warning test_model_graph)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE dxinfer_core)
