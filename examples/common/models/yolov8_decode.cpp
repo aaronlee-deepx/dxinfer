@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
+#include <string>
 #include <utility>
 
 namespace dxmodels {
@@ -195,6 +197,180 @@ std::vector<SegCandidate> decode_seg(const float* data, const std::vector<int64_
 std::vector<SegCandidate> nms_seg(std::vector<SegCandidate> c, float iou_thr)
 {
     return greedy_nms(std::move(c), iou_thr, [](const SegCandidate& s) -> const Box& { return s.box; });
+}
+
+// ---------------------------------------------------------------- raw heads (ONNX Runtime off)
+
+bool group_raw_heads(const std::vector<RawTensor>& tensors, int in_w, int in_h, int classes, int extra,
+                     bool want_proto, RawHeads* out, std::string* why)
+{
+    auto fail = [&](const std::string& m) {
+        if (why) *why = m;
+        return false;
+    };
+    if (classes <= 0 || extra <= 0 || in_w <= 0 || in_h <= 0) return fail("bad parameters");
+    if (classes == 64 || extra == 64 || classes == extra)
+        return fail("ambiguous layout: class / extra channel counts collide with the 64 box channels");
+    RawHeads h;
+    h.classes = classes;
+    h.extra = extra;
+    std::vector<RawScale> by_stride;  // filled as found
+    auto scale_for = [&](int stride, int gh, int gw) -> RawScale& {
+        for (RawScale& r : by_stride)
+            if (r.stride == stride) return r;
+        RawScale r;
+        r.stride = stride;
+        r.h = gh;
+        r.w = gw;
+        by_stride.push_back(r);
+        return by_stride.back();
+    };
+    for (const RawTensor& t : tensors) {
+        if (!t.data || t.shape.size() != 4 || t.shape[0] != 1)
+            return fail("expected FLOAT [1,C,H,W] tensors only");
+        const int ch = static_cast<int>(t.shape[1]), gh = static_cast<int>(t.shape[2]), gw = static_cast<int>(t.shape[3]);
+        if (gh <= 0 || gw <= 0 || in_h % gh != 0 || in_w % gw != 0 || in_h / gh != in_w / gw)
+            return fail("tensor " + std::to_string(ch) + "x" + std::to_string(gh) + "x" + std::to_string(gw) +
+                        " is not a grid of the " + std::to_string(in_w) + "x" + std::to_string(in_h) + " input");
+        const int stride = in_h / gh;
+        if (want_proto && ch == extra && stride == 4) {
+            if (h.proto) return fail("two prototype tensors");
+            h.proto = t.data;
+            h.proto_c = ch;
+            h.proto_h = gh;
+            h.proto_w = gw;
+            continue;
+        }
+        const float** slot = nullptr;
+        RawScale& r = scale_for(stride, gh, gw);
+        if (ch == 64) slot = &r.box;
+        else if (ch == classes) slot = &r.cls;
+        else if (ch == extra) slot = &r.extra;
+        else
+            return fail("unexpected tensor with " + std::to_string(ch) + " channels (box 64, classes " +
+                        std::to_string(classes) + ", extra " + std::to_string(extra) + ")");
+        if (*slot) return fail("two tensors for the same role at stride " + std::to_string(stride));
+        *slot = t.data;
+    }
+    if (by_stride.empty()) return fail("no head tensors");
+    for (const RawScale& r : by_stride)
+        if (!r.box || !r.cls || !r.extra)
+            return fail("stride " + std::to_string(r.stride) + " is missing its " +
+                        (!r.box ? "64-channel box" : !r.cls ? "class" : "keypoint / coefficient") + " tensor");
+    if (want_proto && !h.proto) return fail("no prototype tensor (" + std::to_string(extra) + " channels at stride 4)");
+    std::sort(by_stride.begin(), by_stride.end(), [](const RawScale& a, const RawScale& b) { return a.stride < b.stride; });
+    h.scales = std::move(by_stride);
+    *out = std::move(h);
+    if (why) why->clear();
+    return true;
+}
+
+namespace {
+
+inline float sigmoidf(float x) { return 1.f / (1.f + std::exp(-x)); }
+
+/// sigmoid(x) >= t  <=>  x >= logit(t)
+float logit_threshold(float score_thr)
+{
+    if (score_thr <= 0.f) return -std::numeric_limits<float>::infinity();
+    if (score_thr >= 1.f) return std::numeric_limits<float>::infinity();
+    return std::log(score_thr / (1.f - score_thr));
+}
+
+/// DFL: expected bin of a 16-bin softmax, for the 4 sides (left, top, right, bottom) of anchor i
+void dfl4(const float* box, int hw, int i, float out[4])
+{
+    for (int side = 0; side < 4; ++side) {
+        const float* b = box + static_cast<size_t>(side * 16) * static_cast<size_t>(hw) + static_cast<size_t>(i);
+        float m = b[0];
+        for (int k = 1; k < 16; ++k) m = std::max(m, b[static_cast<size_t>(k) * static_cast<size_t>(hw)]);
+        float sum = 0.f, acc = 0.f;
+        for (int k = 0; k < 16; ++k) {
+            const float e = std::exp(b[static_cast<size_t>(k) * static_cast<size_t>(hw)] - m);
+            sum += e;
+            acc += e * static_cast<float>(k);
+        }
+        out[side] = acc / sum;
+    }
+}
+
+/// Best class (on raw logits) per anchor of one scale.
+void best_class(const RawScale& s, int classes, std::vector<float>& best, std::vector<int>& arg)
+{
+    const size_t hw = static_cast<size_t>(s.h) * static_cast<size_t>(s.w);
+    best.assign(s.cls, s.cls + hw);  // class 0
+    arg.assign(hw, 0);
+    for (int c = 1; c < classes; ++c) {  // channel-major: each class plane streamed once
+        const float* p = s.cls + static_cast<size_t>(c) * hw;
+        for (size_t i = 0; i < hw; ++i)
+            if (p[i] > best[i]) {
+                best[i] = p[i];
+                arg[i] = c;
+            }
+    }
+}
+
+/// Box of anchor i in network-input pixels.
+Box anchor_box(const RawScale& s, int i, float score, int cls)
+{
+    float d[4];
+    dfl4(s.box, s.h * s.w, i, d);
+    const float ax = static_cast<float>(i % s.w) + 0.5f, ay = static_cast<float>(i / s.w) + 0.5f;
+    const float st = static_cast<float>(s.stride);
+    return Box{(ax - d[0]) * st, (ay - d[1]) * st, (ax + d[2]) * st, (ay + d[3]) * st, score, cls};
+}
+
+}  // namespace
+
+std::vector<Pose> decode_pose_raw(const RawHeads& h, float score_thr)
+{
+    std::vector<Pose> out;
+    if (h.extra != kPoseKeypoints * 3) return out;
+    const float thr = logit_threshold(score_thr);
+    std::vector<float> best;
+    std::vector<int> arg;
+    for (const RawScale& s : h.scales) {
+        const int hw = s.h * s.w;
+        best_class(s, h.classes, best, arg);
+        const float st = static_cast<float>(s.stride);
+        for (int i = 0; i < hw; ++i) {
+            if (best[static_cast<size_t>(i)] < thr) continue;
+            Pose p;
+            p.box = anchor_box(s, i, sigmoidf(best[static_cast<size_t>(i)]), 0);
+            const float gx = static_cast<float>(i % s.w), gy = static_cast<float>(i / s.w);  // anchor centre - 0.5
+            for (int k = 0; k < kPoseKeypoints; ++k) {
+                auto v = [&](int e) { return s.extra[static_cast<size_t>(3 * k + e) * static_cast<size_t>(hw) + static_cast<size_t>(i)]; };
+                Keypoint& kp = p.kps[static_cast<size_t>(k)];
+                kp.x = (v(0) * 2.f + gx) * st;
+                kp.y = (v(1) * 2.f + gy) * st;
+                kp.conf = sigmoidf(v(2));
+            }
+            out.push_back(p);
+        }
+    }
+    return out;
+}
+
+std::vector<SegCandidate> decode_seg_raw(const RawHeads& h, float score_thr)
+{
+    std::vector<SegCandidate> out;
+    const float thr = logit_threshold(score_thr);
+    std::vector<float> best;
+    std::vector<int> arg;
+    for (const RawScale& s : h.scales) {
+        const int hw = s.h * s.w;
+        best_class(s, h.classes, best, arg);
+        for (int i = 0; i < hw; ++i) {
+            if (best[static_cast<size_t>(i)] < thr) continue;
+            SegCandidate c;
+            c.box = anchor_box(s, i, sigmoidf(best[static_cast<size_t>(i)]), arg[static_cast<size_t>(i)]);
+            c.coef.resize(static_cast<size_t>(h.extra));
+            for (int e = 0; e < h.extra; ++e)
+                c.coef[static_cast<size_t>(e)] = s.extra[static_cast<size_t>(e) * static_cast<size_t>(hw) + static_cast<size_t>(i)];
+            out.push_back(std::move(c));
+        }
+    }
+    return out;
 }
 
 InstanceMask build_mask(const SegCandidate& c, const float* proto, int proto_c, int mh, int mw, int in_w, int in_h)

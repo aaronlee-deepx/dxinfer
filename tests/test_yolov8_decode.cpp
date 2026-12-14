@@ -5,9 +5,12 @@
 
 #include "models/yolov8_decode.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <random>
+#include <string>
 #include <vector>
 
 using namespace dxmodels;
@@ -151,6 +154,237 @@ static void unletterbox_to_frame()
     CHECK(near(p.kps[0].x, 960) && near(p.kps[0].y, 540));
 }
 
+// ---------------------------------------------------------------- raw heads (ONNX Runtime off)
+// A small model: 64x64 input, strides 8 / 16 / 32 -> grids 8x8, 4x4, 2x2 (84 anchors).
+namespace {
+
+const int kIn = 64;
+const int kStrides[3] = {8, 16, 32};
+
+struct RawModel {
+    int classes, extra;
+    std::vector<std::vector<float>> box, cls, ext;  // per scale, channel-major [C][H*W]
+    std::vector<float> proto;                       // [32][16][16] for seg
+};
+
+float sig(float x) { return 1.f / (1.f + std::exp(-x)); }
+
+RawModel random_model(int classes, int extra, bool proto, unsigned seed, int hot)
+{
+    std::mt19937 rng(seed);
+    std::normal_distribution<float> cold(-8.f, 1.f), any(0.f, 1.5f);
+    std::uniform_real_distribution<float> warm(0.5f, 4.f);
+    RawModel m{classes, extra, {}, {}, {}, {}};
+    for (int st : kStrides) {
+        const int g = kIn / st, hw = g * g;
+        std::vector<float> b(static_cast<size_t>(64) * hw), c(static_cast<size_t>(classes) * hw),
+            e(static_cast<size_t>(extra) * hw);
+        for (float& v : b) v = any(rng);
+        for (float& v : c) v = cold(rng);
+        for (float& v : e) v = any(rng);
+        m.box.push_back(b);
+        m.cls.push_back(c);
+        m.ext.push_back(e);
+    }
+    std::uniform_int_distribution<int> pick_scale(0, 2), pick_cls(0, classes - 1);
+    for (int k = 0; k < hot; ++k) {  // a few anchors well above any threshold
+        const int s = pick_scale(rng), g = kIn / kStrides[s], hw = g * g;
+        std::uniform_int_distribution<int> pick_i(0, hw - 1);
+        m.cls[static_cast<size_t>(s)][static_cast<size_t>(pick_cls(rng)) * hw + static_cast<size_t>(pick_i(rng))] = warm(rng);
+    }
+    if (proto) {
+        m.proto.resize(static_cast<size_t>(32) * 16 * 16);
+        for (float& v : m.proto) v = any(rng);
+    }
+    return m;
+}
+
+/// The raw tensors in a deliberately scrambled order (the NPU's order is not by scale either).
+std::vector<RawTensor> tensors_of(const RawModel& m)
+{
+    std::vector<RawTensor> t;
+    for (int s = 2; s >= 0; --s) {
+        const int64_t g = kIn / kStrides[s];
+        t.push_back(RawTensor{m.ext[static_cast<size_t>(s)].data(), {1, m.extra, g, g}});
+        t.push_back(RawTensor{m.cls[static_cast<size_t>(s)].data(), {1, m.classes, g, g}});
+        if (s == 1 && !m.proto.empty()) t.push_back(RawTensor{m.proto.data(), {1, 32, 16, 16}});
+        t.push_back(RawTensor{m.box[static_cast<size_t>(s)].data(), {1, 64, g, g}});
+    }
+    return t;
+}
+
+/// Independent reference: what the model's ONNX CPU step computes, [4 + classes + extra, N]
+/// (cx, cy, w, h, sigmoid(class)..., keypoints decoded / mask coefficients as is).
+std::vector<float> full_decode(const RawModel& m, bool pose, int* anchors)
+{
+    int n = 0;
+    for (int st : kStrides) n += (kIn / st) * (kIn / st);
+    *anchors = n;
+    const int rows = 4 + m.classes + m.extra;
+    std::vector<float> out(static_cast<size_t>(rows) * n);
+    int a = 0;
+    for (int s = 0; s < 3; ++s) {
+        const int g = kIn / kStrides[s], hw = g * g;
+        const float st = static_cast<float>(kStrides[s]);
+        for (int i = 0; i < hw; ++i, ++a) {
+            float d[4];
+            for (int side = 0; side < 4; ++side) {  // DFL: softmax over 16 bins, expected bin
+                double sum = 0, acc = 0;
+                for (int k = 0; k < 16; ++k) {
+                    const double e = std::exp(m.box[static_cast<size_t>(s)][static_cast<size_t>(side * 16 + k) * hw + i]);
+                    sum += e;
+                    acc += e * k;
+                }
+                d[side] = static_cast<float>(acc / sum);
+            }
+            const float ax = static_cast<float>(i % g) + 0.5f, ay = static_cast<float>(i / g) + 0.5f;
+            const float x1 = ax - d[0], y1 = ay - d[1], x2 = ax + d[2], y2 = ay + d[3];
+            auto at = [&](int row) -> float& { return out[static_cast<size_t>(row) * n + a]; };
+            at(0) = (x1 + x2) * 0.5f * st;
+            at(1) = (y1 + y2) * 0.5f * st;
+            at(2) = (x2 - x1) * st;
+            at(3) = (y2 - y1) * st;
+            for (int c = 0; c < m.classes; ++c) at(4 + c) = sig(m.cls[static_cast<size_t>(s)][static_cast<size_t>(c) * hw + i]);
+            for (int e = 0; e < m.extra; ++e) {
+                const float v = m.ext[static_cast<size_t>(s)][static_cast<size_t>(e) * hw + i];
+                float r = v;
+                if (pose) r = (e % 3 == 0) ? (v * 2.f + (ax - 0.5f)) * st : (e % 3 == 1) ? (v * 2.f + (ay - 0.5f)) * st : sig(v);
+                at(4 + m.classes + e) = r;
+            }
+        }
+    }
+    return out;
+}
+
+template <class T, class K>
+void sort_by_score(std::vector<T>& v, K key)
+{
+    std::sort(v.begin(), v.end(), [&](const T& a, const T& b) { return key(a).score > key(b).score; });
+}
+
+}  // namespace
+
+static void raw_heads_grouping()
+{
+    const RawModel pose = random_model(1, 51, false, 1, 3);
+    RawHeads h;
+    std::string why;
+    CHECK(group_raw_heads(tensors_of(pose), kIn, kIn, 1, 51, false, &h, &why));
+    CHECK(why.empty());
+    CHECK(h.scales.size() == 3);
+    for (size_t s = 0; s < h.scales.size(); ++s) {
+        CHECK(h.scales[s].stride == kStrides[s]);  // sorted 8, 16, 32 whatever the input order
+        CHECK(h.scales[s].box == pose.box[s].data());
+        CHECK(h.scales[s].cls == pose.cls[s].data());
+        CHECK(h.scales[s].extra == pose.ext[s].data());
+    }
+    CHECK(h.proto == nullptr);
+
+    const RawModel seg = random_model(80, 32, true, 2, 3);
+    CHECK(group_raw_heads(tensors_of(seg), kIn, kIn, 80, 32, true, &h, &why));
+    CHECK(h.proto == seg.proto.data() && h.proto_c == 32 && h.proto_h == 16 && h.proto_w == 16);
+    CHECK(h.scales.size() == 3 && h.scales[0].extra == seg.ext[0].data());
+
+    // refused, with a reason: a scale's class tensor missing
+    std::vector<RawTensor> t = tensors_of(pose);
+    t.erase(std::remove_if(t.begin(), t.end(), [](const RawTensor& x) { return x.shape[1] == 1 && x.shape[2] == 4; }), t.end());
+    why.clear();
+    CHECK(!group_raw_heads(t, kIn, kIn, 1, 51, false, &h, &why));
+    CHECK(!why.empty());
+    // refused: box decode already done on the NPU (n-pose style [1,1,4,N] distances)
+    std::vector<float> dist(4 * 84);
+    t = tensors_of(pose);
+    t.erase(std::remove_if(t.begin(), t.end(), [](const RawTensor& x) { return x.shape[1] == 64; }), t.end());
+    t.push_back(RawTensor{dist.data(), {1, 1, 4, 84}});
+    why.clear();
+    CHECK(!group_raw_heads(t, kIn, kIn, 1, 51, false, &h, &why));
+    CHECK(!why.empty());
+    // refused: seg without prototypes
+    t = tensors_of(seg);
+    t.erase(std::remove_if(t.begin(), t.end(), [](const RawTensor& x) { return x.shape[2] == 16; }), t.end());
+    CHECK(!group_raw_heads(t, kIn, kIn, 80, 32, true, &h, &why));
+}
+
+static void pose_raw_known_values()
+{
+    RawModel m = random_model(1, 51, false, 3, 0);  // all cold: nothing above threshold
+    const int g = 8, hw = g * g, i = 2 * g + 3;     // stride 8, cell x 3, y 2
+    std::vector<float>& box = m.box[0];
+    const int want[4] = {1, 2, 3, 4};               // left, top, right, bottom in cells
+    for (int side = 0; side < 4; ++side)
+        for (int k = 0; k < 16; ++k) box[static_cast<size_t>(side * 16 + k) * hw + i] = (k == want[side]) ? 30.f : 0.f;
+    m.cls[0][static_cast<size_t>(i)] = 2.f;
+    m.ext[0][static_cast<size_t>(0) * hw + i] = 0.25f;   // keypoint 0 x
+    m.ext[0][static_cast<size_t>(1) * hw + i] = -0.25f;  // keypoint 0 y
+    m.ext[0][static_cast<size_t>(2) * hw + i] = 0.f;     // keypoint 0 conf
+    RawHeads h;
+    std::string why;
+    CHECK(group_raw_heads(tensors_of(m), kIn, kIn, 1, 51, false, &h, &why));
+    const std::vector<Pose> p = decode_pose_raw(h, 0.3f);
+    CHECK(p.size() == 1);
+    if (p.size() != 1) return;
+    // centre (3.5, 2.5) cells, stride 8
+    CHECK(near(p[0].box.x1, 20.f) && near(p[0].box.y1, 4.f) && near(p[0].box.x2, 52.f) && near(p[0].box.y2, 52.f));
+    CHECK(near(p[0].box.score, sig(2.f)));
+    CHECK(near(p[0].kps[0].x, 28.f) && near(p[0].kps[0].y, 12.f) && near(p[0].kps[0].conf, 0.5f));
+}
+
+static void pose_raw_matches_full_decode()
+{
+    for (unsigned seed = 10; seed < 15; ++seed) {
+        const RawModel m = random_model(1, 51, false, seed, 12);
+        int n = 0;
+        const std::vector<float> full = full_decode(m, true, &n);
+        std::vector<Pose> ref = decode_pose(full.data(), {1, 56, n}, 0.3f);
+        RawHeads h;
+        std::string why;
+        CHECK(group_raw_heads(tensors_of(m), kIn, kIn, 1, 51, false, &h, &why));
+        std::vector<Pose> got = decode_pose_raw(h, 0.3f);
+        CHECK(!ref.empty());
+        CHECK(got.size() == ref.size());
+        if (got.size() != ref.size()) continue;
+        auto key = [](const Pose& p) -> const Box& { return p.box; };
+        sort_by_score(ref, key);
+        sort_by_score(got, key);
+        for (size_t k = 0; k < ref.size(); ++k) {
+            CHECK(near(got[k].box.x1, ref[k].box.x1) && near(got[k].box.y1, ref[k].box.y1));
+            CHECK(near(got[k].box.x2, ref[k].box.x2) && near(got[k].box.y2, ref[k].box.y2));
+            CHECK(near(got[k].box.score, ref[k].box.score));
+            for (int j = 0; j < kPoseKeypoints; ++j) {
+                CHECK(near(got[k].kps[static_cast<size_t>(j)].x, ref[k].kps[static_cast<size_t>(j)].x));
+                CHECK(near(got[k].kps[static_cast<size_t>(j)].y, ref[k].kps[static_cast<size_t>(j)].y));
+                CHECK(near(got[k].kps[static_cast<size_t>(j)].conf, ref[k].kps[static_cast<size_t>(j)].conf));
+            }
+        }
+    }
+}
+
+static void seg_raw_matches_full_decode()
+{
+    for (unsigned seed = 20; seed < 25; ++seed) {
+        const RawModel m = random_model(80, 32, true, seed, 12);
+        int n = 0;
+        const std::vector<float> full = full_decode(m, false, &n);
+        std::vector<SegCandidate> ref = decode_seg(full.data(), {1, 116, n}, 0.3f);
+        RawHeads h;
+        std::string why;
+        CHECK(group_raw_heads(tensors_of(m), kIn, kIn, 80, 32, true, &h, &why));
+        std::vector<SegCandidate> got = decode_seg_raw(h, 0.3f);
+        CHECK(!ref.empty());
+        CHECK(got.size() == ref.size());
+        if (got.size() != ref.size()) continue;
+        auto key = [](const SegCandidate& c) -> const Box& { return c.box; };
+        sort_by_score(ref, key);
+        sort_by_score(got, key);
+        for (size_t k = 0; k < ref.size(); ++k) {
+            CHECK(near(got[k].box.x1, ref[k].box.x1) && near(got[k].box.y1, ref[k].box.y1));
+            CHECK(near(got[k].box.x2, ref[k].box.x2) && near(got[k].box.y2, ref[k].box.y2));
+            CHECK(near(got[k].box.score, ref[k].box.score) && got[k].box.class_id == ref[k].box.class_id);
+            CHECK(got[k].coef.size() == 32 && got[k].coef == ref[k].coef);
+        }
+    }
+}
+
 int main()
 {
     RUN(ppu_layout_matches_device_struct);
@@ -159,5 +393,9 @@ int main()
     RUN(pose_both_layouts);
     RUN(seg_decode_and_mask);
     RUN(unletterbox_to_frame);
+    RUN(raw_heads_grouping);
+    RUN(pose_raw_known_values);
+    RUN(pose_raw_matches_full_decode);
+    RUN(seg_raw_matches_full_decode);
     return report("test_yolov8_decode");
 }

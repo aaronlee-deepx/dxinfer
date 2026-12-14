@@ -63,7 +63,7 @@ VideoSource ─q─▶ Preprocess ┼─q─▶ Infer[pose] ⇢ lane ─q─▶ 
 | `InferElement` ×3 | 1 feeder + dxinfer's delivery lane | One `dxinfer::CallbackInference` per network, isolated from the others. |
 | `PostprocessElement` ×3 | 1 / 1 / 2 (`--post-workers`) | Decodes boxes, keypoints and masks. Several workers still keep frame order. |
 | `RenderElement` ×3 | 1 | Overlay + HUD (fps over the last second, capture→shown latency, frame number). |
-| `DisplaySink` | 1 | Every `imshow` and `waitKey` call runs on one thread (OpenCV highgui requires this). |
+| `DisplaySink` | 1 | Every `imshow` and `waitKey` call runs on one thread (OpenCV highgui requires this). The GUI event loop runs once per round (when every window has a new image, or at least every 16 ms), not after every `imshow`, so all windows are painted together. `--display gl` uses OpenGL windows instead (see below). |
 
 Capture and preprocessing run on separate threads. A camera or RTSP reader must keep reading, or the device buffer fills up and the stream breaks. Splitting them also lets frame N+1 decode while frame N is letterboxed.
 
@@ -93,6 +93,16 @@ So one resize replaces one per later stage, and the frame pool is 2.5× smaller.
 
 Use `--drop never` or `--drop latest` to override.
 
+**Latency with live sources.** Frames are dropped only before the NPU. After it, a live source uses 1-frame queues (the display one per window), and dx-runtime keeps 3 jobs per network in flight (`--in-flight`). Whatever the slowest stage is (often the display), only a few frames are ever in progress, so what you see stays a few frames behind the camera, not a second.
+
+On a Raspberry Pi 5 desktop (USB camera 640×480 @ 30 fps, three windows), capture→shown p50:
+
+| | det / pose / seg fps | det / pose / seg latency |
+|---|---|---|
+| before (queues of 4, 6 in flight) | 29.6 / 30.4 / 27.5 | 198 / 280 / 333 ms |
+| `--in-flight 2` | 29.7 / 30.6 / 26.7 | 40 / 56 / 140 ms |
+| `--in-flight 3` (default) | 29.5 / 30.7 / 29.4 | 67 / 83 / 153 ms | Files keep deeper queues (`--queue`, 4), because there every frame is processed and throughput matters.
+
 A file plays at its own fps (`--pace native`, the default). If the pipeline stalls, for example on the first inference or while windows open, playback carries on at the normal rate from where it is. It doesn't catch up with a burst, so a file never plays faster than its fps. The source report counts these as `pacing restarts`.
 
 ## Sync vs async
@@ -115,9 +125,26 @@ A file plays at its own fps (`--pace native`, the default). If the pipeline stal
 | sync (2 threads) | 24.0 fps | 32.9 fps | 22 / 47 / 64 ms |
 | sync, `--infer-threads 1` | 18.9 fps | 19.2 fps | 292 / 305 / 584 ms (before the 1280×720 source limit) |
 
-At `--pace max` the host CPU is the limit (video decode, ONNX Runtime steps, drawing), not the NPU.
+At `--pace max` the host CPU is the limit (video decode, drawing; with `--ort on` also the ONNX Runtime steps), not the NPU. (These N97 runs used ONNX Runtime; with today's default `--ort off` the CPU has more room.)
 
-The pose and seg models have a CPU (ONNX Runtime) task after the NPU task. With the default `--ort auto`, dxinfer turns ORT on for them, and the post-processors expect those final outputs. `--ort off` would give the raw head tensors, which these post-processors refuse with a clear error.
+**Raspberry Pi 5** (Cortex-A76, 4 cores, DX-M1 on PCIe Gen3 x1), headless:
+
+| | `--ort on` | `--ort off` (default) |
+|---|---|---|
+| `dance-solo.mov` (2048×1080 H.264), `--pace max` | 16.2 fps, capture→shown p50 216 / 560 / 826 ms | 24.6 fps, 64 / 76 / 118 ms |
+| `dance-solo.mov`, native pace (23.98 fps) | — | 23.5 fps, 52 / 64 / 95 ms |
+| USB camera 640×480 @ 30 fps | det 29.9, pose 21.3, seg 18.9 fps (frames dropped), pose / seg 379 / 431 ms | 29.9 fps all three, 50 / 50 / 95 ms |
+
+The Pi 5 has no H.264 hardware decoder: decoding and scaling a 2048×1080 H.264 frame costs about 34 ms of CPU, which is what limits `--pace max` there.
+
+### ONNX Runtime off: pose and seg heads decoded in C++ (default)
+
+The pose and seg models end with a CPU (ONNX Runtime) step after the NPU task. It decodes all 8400 candidates of every frame (box decoding, sigmoid, keypoints / mask coefficients). With `--ort off` (the default), dx-runtime skips that step and returns the NPU's raw head tensors. The post-processors then decode them in C++ ([`models/yolov8_decode`](../common/models/yolov8_decode.hpp)): best class on the raw scores first, and the boxes, keypoints and coefficients only for the candidates above the threshold.
+- **Same results:** on 300 real frames from three sample videos (917 persons, 2,996 seg instances), ORT on and off gave identical boxes, scores, keypoints and masks.
+- **Far less CPU:** ONNX Runtime costs about 17 ms (pose) and 19 ms (seg) of CPU per frame on a Raspberry Pi 5. The C++ decode costs 0.1–0.2 ms.
+- **Layout check:** the raw tensors are matched by shape (64 box channels, class channels, 51 keypoint / 32 coefficient channels, stride = input / grid size). A model compiled with a different layout (for example yolov8-n-pose, which decodes its boxes on the NPU) is refused with the reason; run it with `--ort on`.
+
+`--ort on` (or `auto`) brings back ONNX Runtime, for example to compare the two.
 
 ## Options
 
@@ -125,16 +152,30 @@ The pose and seg models have a CPU (ONNX Runtime) task after the NPU task. With 
 --source URI           camera index (0), video file, or rtsp:// / http://
 --det/--pose/--seg PATH  models (default models/<name>.dxnn)
 --nets det,pose,seg    run a subset
---exec async|sync      --bound det=1,pose=2,seg=3   --infer-threads N (sync 2, async 1)   --ort auto|on|off
+--exec async|sync      --bound det=1,pose=2,seg=3   --infer-threads N (sync 2, async 1)   --ort off|on|auto (off)
 --post-workers det=1,pose=1,seg=2
---drop auto|never|latest   --queue N (4)   --frame-pool N (32)
+--drop auto|never|latest   --queue N (4, files)   --frame-pool N (32)
 --pace native|max      --frames N   --reconnect N (3)   --source-max WxH|native (1280x720)
 --camera-api auto|v4l2|gstreamer|msmf|dshow|any   (camera backend, see below)
---display windows|none --view-size WxH|native (native)   --stats
+--display windows|gl|none (windows)   --view-size WxH|native (native)   --stats
+--in-flight N          jobs per network on the NPU at once (async; live 3, files dx-runtime default)
 --det-score/--det-nms 0.4/0.5   --pose-score/--pose-nms 0.3/0.45   --seg-score/--seg-nms 0.3/0.45
 ```
 
 The thresholds default to dx_app's `config.json` for each model.
+
+### Display: normal windows (default) or OpenGL
+
+`--display windows` (the default) uses the GUI toolkit's normal windows (Qt or GTK, depending on how OpenCV was built). `--display gl` uses OpenGL windows: each image is uploaded as a texture and the GPU draws it. When OpenCV was built without OpenGL, or no OpenGL context can be created, `gl` falls back to normal windows with a one-line note. The end-of-run report shows `[OpenGL window]` or `[normal window]` for each view, and how many images each run of the GUI event loop painted.
+
+On a Raspberry Pi 5 (Qt, labwc / Wayland, 60 Hz screen), with the USB camera at 640×480 @ 30 fps:
+
+| | det / pose / seg fps | display time per image |
+|---|---|---|
+| `--display windows` | 29.6 / 30.4 / 27.5 | 8.2 ms |
+| `--display gl` | 24.6 / 24.7 / 24.5 | 13.7 ms |
+
+OpenGL windows use less CPU per image in an isolated benchmark (6.1 vs 13.6 ms for three windows), but in the app every `imshow` into an OpenGL window waits for the screen. Three windows then cap at about 24 fps, so normal windows are the default.
 
 ### Camera backend
 

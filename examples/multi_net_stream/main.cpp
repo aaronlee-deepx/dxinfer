@@ -16,6 +16,7 @@
 #include "elements/video_source.hpp"
 #include "models/yolov8_models.hpp"
 #include "pipeline/pipeline.hpp"
+#include "link_plan.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -56,13 +57,15 @@ struct Options {
     int infer_threads = 0;  // 0 = auto: sync 2, async 1
     std::string drop = "auto";
     bool pace_native = true;
-    bool display = true;
+    bool display = true;   // windows (gl or plain) vs none
+    bool opengl = false;   // --display gl
+    int in_flight = -1;    // --in-flight; -1 = by source (live 3, file dx-runtime default)
     int view_w = 0, view_h = 0;          // 0 = native (the source frame size)
     int source_w = 1280, source_h = 720;  // source size limit; 0 = native
     int queue = 4;
     int frame_pool = 32;
     uint64_t frames = 0;
-    dxinfer::OrtMode ort = dxinfer::OrtMode::Auto;
+    dxinfer::OrtMode ort = dxinfer::OrtMode::Off;  // pose / seg heads are decoded in C++ (models/yolov8_decode)
     bool stats = false;
     float det_score = 0.4f, det_nms = 0.5f, pose_score = 0.3f, pose_nms = 0.45f, seg_score = 0.3f, seg_nms = 0.45f;
     int reconnect = 3;
@@ -100,7 +103,9 @@ void usage(const char* argv0)
         "  --infer-threads N      inference (feeder) threads per network = jobs in flight in sync mode\n"
         "                         (default: sync 2, so one frame's CPU (ONNX) step overlaps the next\n"
         "                         frame's NPU work; async 1, dx-runtime keeps the NPU busy itself)\n"
-        "  --ort auto|on|off      CPU (ONNX Runtime) tasks of the models (default auto)\n"
+        "  --ort off|on|auto      the models' CPU (ONNX Runtime) step. off (default): the raw NPU heads\n"
+        "                         of pose / seg are decoded in C++ (same results, far less CPU);\n"
+        "                         on / auto: ONNX Runtime runs it (e.g. to compare, or for other models)\n"
         "  --det-score F --det-nms F --pose-score F --pose-nms F --seg-score F --seg-nms F\n"
         "                         thresholds (defaults from dx_app: 0.4/0.5, 0.3/0.45, 0.3/0.45)\n"
         "\n"
@@ -108,11 +113,16 @@ void usage(const char* argv0)
         "  --post-workers det=1,pose=1,seg=2   post-processing threads per network\n"
         "  --drop auto|never|latest   auto (default): live sources keep the newest frame (drop),\n"
         "                         files block (every frame processed)\n"
-        "  --queue N              queue capacity between elements (default 4)\n"
+        "  --queue N              queue capacity between elements for files (default 4); live sources\n"
+        "                         use 1 after the NPU, so what is shown is never more than a few frames old\n"
+        "  --in-flight N          jobs per network on the NPU at once, async (default: live 3, files\n"
+        "                         dx-runtime's default 6)\n"
         "  --frame-pool N         decoded frames alive at once (default 32)\n"
         "\n"
         "Output\n"
-        "  --display windows|none     3 windows (default) or none (benchmark / headless)\n"
+        "  --display windows|gl|none  windows (default): 3 windows; gl: OpenGL windows (the GPU draws the\n"
+        "                         images; falls back to normal windows when OpenGL is not available);\n"
+        "                         none: no windows (benchmark / headless)\n"
         "  --view-size WxH|native     window size (default native = the source frame size, no resize)\n"
         "  --stats                    per-second fps line, dxinfer device statistics, model info\n"
         "  -h, --help\n"
@@ -232,12 +242,16 @@ Options parse(int argc, char** argv)
             if (v != "native" && v != "max") throw std::invalid_argument("--pace: native or max");
             o.pace_native = v == "native";
         } else if (a == "--display") {
-            if (v != "windows" && v != "none") throw std::invalid_argument("--display: windows or none");
-            o.display = v == "windows";
+            if (v != "gl" && v != "windows" && v != "none") throw std::invalid_argument("--display: gl, windows or none");
+            o.display = v != "none";
+            o.opengl = v == "gl";
         } else if (a == "--view-size") {
             parse_size(a, v, 16, &o.view_w, &o.view_h);
         } else if (a == "--source-max") {
             parse_size(a, v, 64, &o.source_w, &o.source_h);
+        } else if (a == "--in-flight") {
+            o.in_flight = to_int(a, v);
+            if (o.in_flight < 1 || o.in_flight > 100) throw std::invalid_argument("--in-flight: 1..100");
         } else if (a == "--queue") {
             o.queue = to_int(a, v);
             if (o.queue < 1) throw std::invalid_argument("--queue: >= 1");
@@ -361,19 +375,20 @@ int main(int argc, char** argv)
     sc.pool_frames = static_cast<size_t>(opt.frame_pool);
     auto& src = p.make<dxelements::VideoSource>(sc);
 
+    // queue sizes and jobs in flight: deep for files (throughput), shallow for live sources (latency)
+    const dxpipe::LinkPlan plan = dxpipe::plan_links(drop, opt.queue, nets.size(), opt.in_flight);
+
     dxelements::PreprocessElement::Config pc;
-    pc.pool_tensors = static_cast<size_t>(opt.queue) * nets.size() + 4;
+    pc.pool_tensors = plan.front.capacity * nets.size() + 4;
     auto& prep = p.make<dxelements::PreprocessElement>(pc, pre);
 
     dxelements::DisplaySink::Config dc;
     dc.mode = opt.display ? dxelements::DisplaySink::Mode::Windows : dxelements::DisplaySink::Mode::None;
+    dc.opengl = opt.opengl;
     auto& disp = p.make<dxelements::DisplaySink>(dc);
 
     // drop before the NPU (live: newest frame wins), never after it
-    const dxpipe::QueueOptions q_front =
-        drop ? dxpipe::QueueOptions(2, dxpipe::DropPolicy::DropOldest) : dxpipe::QueueOptions(opt.queue, dxpipe::DropPolicy::Block);
-    const dxpipe::QueueOptions q_block(opt.queue, dxpipe::DropPolicy::Block);
-    p.link(src, prep, q_front);
+    p.link(src, prep, plan.front);
 
     std::vector<dxelements::InferElement*> infers;
     for (const auto& n : nets) {
@@ -385,7 +400,8 @@ int main(int argc, char** argv)
         ic.ort = opt.ort;
         ic.infer_threads = opt.infer_threads;
         ic.dxinfer_stats = opt.stats;
-        ic.extra_result_buffers = opt.queue + n.post_workers + 2;  // results waiting in / at post-processing
+        ic.buffer_count = plan.in_flight;  // 0 = dx-runtime default
+        ic.extra_result_buffers = static_cast<int>(plan.after.capacity) + n.post_workers + 2;  // results at post-processing
         auto& inf = p.make<dxelements::InferElement>(ic);
         auto& post = p.make<dxelements::PostprocessElement>(n.key + "_post", n.factory->createPostprocessor(), n.post_workers);
         dxelements::RenderElement::Config rc;
@@ -393,23 +409,26 @@ int main(int argc, char** argv)
         rc.view = n.key + ": " + n.factory->getModelName();
         rc.max_w = opt.view_w;
         rc.max_h = opt.view_h;
-        rc.pool = static_cast<size_t>(opt.queue) * 2 + 4;
+        rc.pool = plan.after.capacity * 2 + plan.display.capacity + 4;
         auto& rend = p.make<dxelements::RenderElement>(rc, n.factory->createVisualizer());
-        p.link(prep, inf, q_front);
-        p.link(inf, post, q_block);
-        p.link(post, rend, q_block);
-        p.link(rend, disp, q_block);
+        p.link(prep, inf, plan.front);
+        p.link(inf, post, plan.after);
+        p.link(post, rend, plan.after);
+        p.link(rend, disp, plan.display);
         infers.push_back(&inf);
     }
 
     std::printf("multi_net_stream: source %s (%s, %s), exec %s, display %s\n", opt.source.c_str(),
                 kind == dxelements::VideoSource::Kind::Camera ? "camera" : live ? "network" : "file",
                 drop ? "drop to newest frame" : "every frame", opt.exec == dxinfer::ExecMode::Sync ? "sync" : "async",
-                opt.display ? "windows" : "none");
+                !opt.display ? "none" : opt.opengl ? "gl" : "windows");
     for (const auto& n : nets)
         std::printf("  %-4s %-28s %-22s %s, infer threads %d, post workers %d\n", n.key.c_str(),
                     n.factory->getModelName().c_str(), n.factory->getTaskType().c_str(), bound_name(n.bound),
                     opt.infer_threads, n.post_workers);
+    std::printf("  queues: before the NPU %zu (%s), after %zu, display %zu; jobs in flight per network: %s\n",
+                plan.front.capacity, dxpipe::to_string(plan.front.policy), plan.after.capacity, plan.display.capacity,
+                plan.in_flight > 0 ? std::to_string(plan.in_flight).c_str() : "dx-runtime default");
     std::fflush(stdout);
 
     std::signal(SIGINT, on_signal);

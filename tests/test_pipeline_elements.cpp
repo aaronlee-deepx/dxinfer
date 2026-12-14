@@ -478,6 +478,44 @@ void post_without_infer_output_fails()
     CHECK(p.error().find("post") != std::string::npos);
 }
 
+void event_loop_pacer_one_run_per_round()
+{
+    using std::chrono::milliseconds;
+    const auto t0 = Clock::now();
+    EventLoopPacer p(milliseconds(16));
+    p.ran(t0);
+    // three windows: the loop runs once all three have a new image, not after each one
+    CHECK(!p.shown("det", 3, t0 + milliseconds(1)));
+    CHECK(!p.shown("pose", 3, t0 + milliseconds(2)));
+    CHECK(!p.shown("det", 3, t0 + milliseconds(3)));  // det again: still waiting for seg
+    CHECK(p.shown("seg", 3, t0 + milliseconds(4)));
+    p.ran(t0 + milliseconds(20));  // the run took 16 ms (waited for the screen refresh)
+    CHECK(!p.shown("det", 3, t0 + milliseconds(21)));
+    // a slow branch never freezes the others: one refresh after the END of the last run, it runs anyway
+    CHECK(!p.shown("pose", 3, t0 + milliseconds(35)));
+    CHECK(p.shown("pose", 3, t0 + milliseconds(36)));
+    p.ran(t0 + milliseconds(40));
+    CHECK(p.runs() == 3);  // the initial ran(t0) + two rounds
+}
+
+void event_loop_pacer_single_window_and_new_windows()
+{
+    using std::chrono::milliseconds;
+    const auto t0 = Clock::now();
+    EventLoopPacer one(milliseconds(16));
+    one.ran(t0);
+    CHECK(one.shown("only", 1, t0 + milliseconds(1)));  // one window: every image
+    one.ran(t0 + milliseconds(2));
+    CHECK(one.shown("only", 1, t0 + milliseconds(3)));
+
+    EventLoopPacer p(milliseconds(16));
+    p.ran(t0);
+    CHECK(!p.shown("a", 2, t0 + milliseconds(1)));
+    CHECK(!p.shown("a", 3, t0 + milliseconds(2)));  // a third window appeared: needs b and c now
+    CHECK(!p.shown("b", 3, t0 + milliseconds(3)));
+    CHECK(p.shown("c", 3, t0 + milliseconds(4)));
+}
+
 }  // namespace
 
 int main()
@@ -493,6 +531,8 @@ int main()
     }
     RUN(video_source_missing_file_fails_start);
     RUN(video_source_classify);
+    RUN(event_loop_pacer_one_run_per_round);
+    RUN(event_loop_pacer_single_window_and_new_windows);
     RUN(video_source_camera_api_names);
     RUN(video_source_missing_camera_fails_start);
     RUN(preprocess_negotiates_one_tensor_per_spec);

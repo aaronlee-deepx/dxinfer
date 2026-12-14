@@ -80,6 +80,16 @@ const dxinfer::TensorView* find_float(const dxinfer::Result& r, int rank, int di
     return nullptr;
 }
 
+/// The FLOAT [1,C,H,W] outputs: the raw NPU heads when ONNX Runtime is off.
+std::vector<RawTensor> raw_tensors(const dxinfer::Result& r)
+{
+    std::vector<RawTensor> out;
+    for (const dxinfer::TensorView& t : r.tensors())
+        if (t.dtype == dxrt::DataType::FLOAT && t.shape.size() == 4)
+            out.push_back(RawTensor{t.as<float>(), t.shape});
+    return out;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- preprocessing
@@ -137,10 +147,19 @@ void Yolov8PosePostprocessor::process(const InferOutput& out, dxpipe::Packet& p)
             if (d == 56 || d == 57) t = &v;
         if (t) break;
     }
-    if (!t)
-        throw std::runtime_error("yolov8 pose: expected one FLOAT output [1,56,N] (run with --ort auto/on). Outputs:\n" +
-                                 describe_outputs(r));
-    std::vector<Pose> poses = nms_poses(decode_pose(t->as<float>(), t->shape, score_), nms_);
+    std::vector<Pose> poses;
+    if (t) {  // ONNX Runtime on: the model's own decoded output
+        poses = nms_poses(decode_pose(t->as<float>(), t->shape, score_), nms_);
+    } else {  // ONNX Runtime off: the raw NPU heads, decoded here
+        RawHeads h;
+        std::string why;
+        if (!group_raw_heads(raw_tensors(r), out.lb.in_w, out.lb.in_h, 1, kPoseKeypoints * 3, false, &h, &why))
+            throw std::runtime_error("yolov8 pose: neither the decoded output [1,56,N] (ONNX Runtime on) nor the "
+                                     "raw yolov8 heads (ONNX Runtime off): " + why +
+                                     ". Run this model with ONNX Runtime on (multi_net_stream: --ort on). Outputs:\n" +
+                                     describe_outputs(r));
+        poses = nms_poses(decode_pose_raw(h, score_), nms_);
+    }
     for (Pose& ps : poses) unletterbox(ps, out.lb);
     std::shared_ptr<Poses> m = std::make_shared<Poses>();
     m->poses = std::move(poses);
@@ -152,17 +171,36 @@ void Yolov8SegPostprocessor::process(const InferOutput& out, dxpipe::Packet& p) 
     const dxinfer::Result& r = out.result;
     const dxinfer::TensorView* det = find_float(r, 3, -1);
     const dxinfer::TensorView* proto = find_float(r, 4, 32);
-    if (!det || !proto)
-        throw std::runtime_error(
-            "yolov8 seg: expected FLOAT outputs [1,116,N] and [1,32,MH,MW] (run with --ort auto/on). Outputs:\n" +
-            describe_outputs(r));
-    const int mh = static_cast<int>(proto->shape[2]), mw = static_cast<int>(proto->shape[3]);
-    std::vector<SegCandidate> cands = nms_seg(decode_seg(det->as<float>(), det->shape, score_), nms_);
+    const float* proto_data = nullptr;
+    int mh = 0, mw = 0;
+    std::vector<SegCandidate> cands;
+    if (det && proto) {  // ONNX Runtime on: the model's own decoded output + prototypes
+        proto_data = proto->as<float>();
+        mh = static_cast<int>(proto->shape[2]);
+        mw = static_cast<int>(proto->shape[3]);
+        cands = nms_seg(decode_seg(det->as<float>(), det->shape, score_), nms_);
+    } else {  // ONNX Runtime off: the raw NPU heads, decoded here
+        const std::vector<RawTensor> raw = raw_tensors(r);
+        int classes = 0;  // the one channel count that is neither the box (64) nor the coefficients (32)
+        for (const RawTensor& t : raw)
+            if (t.shape[1] != 64 && t.shape[1] != 32) classes = static_cast<int>(t.shape[1]);
+        RawHeads h;
+        std::string why = "no class tensor";
+        if (classes <= 0 || !group_raw_heads(raw, out.lb.in_w, out.lb.in_h, classes, 32, true, &h, &why))
+            throw std::runtime_error("yolov8 seg: neither the decoded outputs [1,116,N] + [1,32,MH,MW] (ONNX Runtime on) "
+                                     "nor the raw yolov8 heads (ONNX Runtime off): " + why +
+                                     ". Run this model with ONNX Runtime on (multi_net_stream: --ort on). Outputs:\n" +
+                                     describe_outputs(r));
+        proto_data = h.proto;
+        mh = h.proto_h;
+        mw = h.proto_w;
+        cands = nms_seg(decode_seg_raw(h, score_), nms_);
+    }
     std::shared_ptr<InstanceMasks> m = std::make_shared<InstanceMasks>();
     m->lb = out.lb;
     m->items.reserve(cands.size());
     for (const SegCandidate& c : cands) {
-        InstanceMask im = build_mask(c, proto->as<float>(), 32, mh, mw, out.lb.in_w, out.lb.in_h);
+        InstanceMask im = build_mask(c, proto_data, 32, mh, mw, out.lb.in_w, out.lb.in_h);
         unletterbox(im.box, out.lb);
         m->items.push_back(std::move(im));
     }
