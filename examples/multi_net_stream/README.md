@@ -13,14 +13,25 @@ The example is built on **dxpipe**, a small GStreamer-like pipeline framework in
 ## Quick start
 
 ```bash
-./setup.sh              # build, host tests, sanity check, models -> ./models
-./setup.sh --videos     # the same + dx_app sample videos -> ./videos (~1.2 GB download)
-./setup.sh --no-models  # offline: build + checks only (put the .dxnn files into ./models yourself)
+../../setup.sh          # build dxinfer and all examples (--clean: from scratch), host tests, sanity check
+./get_assets.sh         # models -> ./models
+./get_assets.sh --videos   # models + sample videos -> ./videos (~1.2 GB download)
 ./run.sh                # videos/snowboard.mp4 (after --videos), async, 3 windows
 ./run.sh --source my_video.mp4
 ```
 
-Models and videos come from `sdk.deepx.ai` through dx_app's downloaders (`setup_sample_models.sh`, `setup_sample_videos.sh`), so downloads need network access and the dx-all-suite checkout. Models already in `./models` are not downloaded again.
+Building is done once for the whole library by `dxinfer/setup.sh`; it needs no network. `./get_assets.sh` downloads the missing models straight from `sdk.deepx.ai` (with `curl` or `wget`), and the sample videos only with `--videos`. No dx-all-suite checkout is needed, and models already in `./models` are not downloaded again. (`../../setup.sh --assets` runs it for you after the build.)
+
+When the server can't be reached, `get_assets.sh` prints the links below and the folders to put the files in, and finishes without an error. `run.sh` never builds or downloads: if the app or a model is missing, it says so and points to `setup.sh`, `get_assets.sh` or the link.
+
+| File | Put it in | Link |
+|---|---|---|
+| `yolov8-n_640x640_ppu.dxnn` | `models/` | https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_5_0/yolov8-n_640x640_ppu.dxnn |
+| `yolov8-s-pose_640x640.dxnn` | `models/` | https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_5_0/yolov8-s-pose_640x640.dxnn |
+| `yolov8-n-seg_640x640.dxnn` | `models/` | https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_5_0/yolov8-n-seg_640x640.dxnn |
+| sample videos (~1.2 GB archive) | `videos/` | https://sdk.deepx.ai/res/video/sample_videos_v3.2.2.tar.gz, extract with `tar xzf sample_videos_v3.2.2.tar.gz --strip-components=1 -C videos` |
+
+`SDK_URL=<mirror> ./get_assets.sh` downloads from a mirror instead.
 
 On the DX-M1 target:
 
@@ -192,7 +203,7 @@ Write a factory (`IFactory`) with a post-processor that turns `InferOutput` into
 
 ```
 main.cpp      the application (CLI, graph, run loop, statistics)
-setup.sh      build + tests + sanity check + model download; --videos, --no-models, --no-download
+get_assets.sh models (+ sample videos with --videos), offline: prints the links; never builds
 run.sh        launcher: model check, default sample video, passes all options through
 session.log   (local, git-ignored) build and verification output written during development
 ```

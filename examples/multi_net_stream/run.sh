@@ -14,7 +14,8 @@ for c in "$SCRIPT_DIR/../../build/multi_net_stream" "$SCRIPT_DIR/build/multi_net
     [ -x "$c" ] && { BIN="$c"; break; }
 done
 if [ -z "$BIN" ]; then
-    echo "[error] multi_net_stream is not built: run ./setup.sh (needs OpenCV: sudo apt install libopencv-dev)" >&2
+    echo "[error] multi_net_stream is not built. Build first: $(cd "$SCRIPT_DIR/../.." && pwd)/setup.sh" >&2
+    echo "        (needs OpenCV: sudo apt install libopencv-dev)" >&2
     exit 1
 fi
 
@@ -25,7 +26,11 @@ declare -A FLAG=([yolov8-n_640x640_ppu.dxnn]=--det [yolov8-s-pose_640x640.dxnn]=
 missing=0
 for m in "${!FLAG[@]}"; do
     case " $* " in *" ${FLAG[$m]} "*) continue ;; esac
-    if [ ! -f "models/$m" ]; then echo "[error] missing $SCRIPT_DIR/models/$m (run ./setup.sh)" >&2; missing=1; fi
+    if [ ! -f "models/$m" ]; then
+        echo "[error] missing $SCRIPT_DIR/models/$m" >&2
+        echo "        run ./get_assets.sh, or download https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_5_0/$m" >&2
+        missing=1
+    fi
 done
 [ "$missing" -eq 0 ] || exit 1
 
@@ -38,7 +43,7 @@ case " $* " in
             [ -f "$v" ] && { SRC="$v"; break; }
         done
         if [ -z "$SRC" ]; then
-            echo "[error] no --source given and no sample video in $SCRIPT_DIR/videos (pass --source, or run ./setup.sh --videos)" >&2
+            echo "[error] no --source given and no sample video in $SCRIPT_DIR/videos (pass --source, or run ./get_assets.sh --videos)" >&2
             exit 1
         fi
         echo "[info] source: $SRC"

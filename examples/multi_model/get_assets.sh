@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
-# Download test images for multi_model_demo into this folder:
+# get_assets.sh - models and test images for multi_model_demo. Downloads only what is missing and
+# never builds: build with dxinfer's ../../setup.sh.
+#   models/                          yolo26-n_640x640.dxnn, resnet18_224x224.dxnn (DEEPX model zoo)
 #   images/image_object_detection/  N photos from COCO val2017      (cocodataset.org, CC BY 4.0 / Flickr terms)
 #   images/image_classification/    N ImageNet samples, one per class
 #                                    (github.com/EliSchwartz/imagenet-sample-images)
 # N is the same for both folders (default 25, 1..50). Files already there are kept.
+# When a server cannot be reached, prints the links instead and finishes without an error.
 #
-# Usage: ./get_images.sh [-n N] [--list] [target_dir]
+# Usage: ./get_assets.sh [-n N] [--list] [--videos] [target_dir]
 #   -n, --count N   images per folder (default 25, max 50)
-#   --list          print the URLs that would be downloaded, download nothing
-#   target_dir      default: images/ next to this script
+#   --list          print the image URLs that would be downloaded, download nothing
+#   --videos        accepted for the common get_assets.sh interface; this example has no videos
+#   target_dir      images folder, default: images/ next to this script
+# Environment: SDK_URL  model download server (default https://sdk.deepx.ai)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+# shellcheck source=../common/download.sh
+source "$SCRIPT_DIR/../common/download.sh"
+MODELS=(yolo26-n_640x640.dxnn resnet18_224x224.dxnn)
 COUNT=25
 LIST_ONLY=0
 ROOT=""
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^[^#]/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -24,6 +32,7 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || { echo "[error] $1 needs a value" >&2; exit 1; }
             COUNT="$2"; shift 2 ;;
         --list) LIST_ONLY=1; shift ;;
+        --videos) shift ;;   # no videos in this example
         -h|--help) usage; exit 0 ;;
         -*) echo "[error] unknown option '$1' (see --help)" >&2; exit 1 ;;
         *) ROOT="$1"; shift ;;
@@ -75,6 +84,16 @@ done
 
 if [ "$LIST_ONLY" -eq 1 ]; then
     printf '%s\n' "${DET_URLS[@]}" "${CLS_URLS[@]}"
+    exit 0
+fi
+
+echo "[assets] multi_model: models -> $SCRIPT_DIR/models"
+dl_models "$SCRIPT_DIR/models" "${MODELS[@]}"
+
+echo "[assets] multi_model: images -> $ROOT"
+if ! dl_reachable "${DET_URLS[0]}" && ! dl_reachable "${CLS_URLS[0]}"; then
+    echo "        image servers not reachable (no internet?). The image URLs: $0 --list"
+    echo "        put them into $ROOT/image_object_detection/ and $ROOT/image_classification/"
     exit 0
 fi
 

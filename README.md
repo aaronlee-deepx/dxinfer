@@ -13,10 +13,25 @@ The library does no pre- or post-processing. It feeds the bytes you give it and 
 
 ## Quick start
 ```bash
-./setup.sh                 # builds the library, 2 demos and 3 host unit tests (no NPU needed)
+./setup.sh                 # build everything: library, demos, examples, host unit tests (no NPU needed)
+./setup.sh --clean         # the same from scratch (deletes build/ first)
+./setup.sh --assets        # + each example's models and media (examples/*/get_assets.sh)
 ./run.sh                   # callback demo, network "det" = yolo11-n_640x640.dxnn, --stats -l 300
 ./run.sh blocking --exec sync --stats -l 200
 ./run.sh callback /path/a.dxnn -n cls=/path/b.dxnn --stats -l 500     # two networks at once
+```
+
+### Scripts: one job each
+
+| Script | Job |
+|---|---|
+| `setup.sh` | **Build** (the only build entry point): toolchain and dx_rt checks, CMake build of everything, host tests, the dx-runtime sanity check when inside dx-all-suite. `--clean` rebuilds from scratch; `--assets` (and `--videos`) then runs every example's `get_assets.sh`. |
+| `examples/<name>/get_assets.sh` | **Data** for that example: downloads only its missing models and media, never builds. When the server can't be reached it prints the links and folders instead. |
+| `run.sh`, `examples/<name>/run.sh` | **Run** only. If the app or a model is missing, they say which script to run (or the download link). |
+
+```bash
+./setup.sh                                  # build (once, or --clean)
+cd examples/multi_net_stream && ./get_assets.sh && ./run.sh --source videos/dance-solo.mov
 ```
 
 ## API in 30 lines
@@ -162,7 +177,7 @@ Percentiles come from log-scale buckets with about 4% resolution. Count, mean, s
 ## Files
 | File | Role |
 |---|---|
-| `examples/multi_model/` | Two-network test app (yolo26-n detection + resnet18 classification) on `CallbackInference`: preprocesses all images first, feeds both networks at once, saves overlays. `get_images.sh` downloads the test images; see its README |
+| `examples/multi_model/` | Two-network test app (yolo26-n detection + resnet18 classification) on `CallbackInference`: preprocesses all images first, feeds both networks at once, saves overlays. `get_assets.sh` downloads its models and test images; see its README |
 | `docs/auto-ort.html` | One-slide summary of auto ORT for RD: the 3 model cases after compile and what auto mode decides for each |
 | `docs/features.html` | Feature workflows for reviewers: auto ORT from the `.dxnn` task graph, multiple networks, automatic FIFO; evidence and open items |
 | `docs/architecture.html` | Architecture overview: layers, ownership, the feed → device → FIFO → delivery pipeline, walkthroughs, threads and reading order |
@@ -177,7 +192,9 @@ Percentiles come from log-scale buckets with about 4% resolution. Count, mean, s
 | `src/inference_base.cpp`, `blocking_inference.cpp`, `callback_inference.cpp`, `stats.cpp` | Implementations |
 | `examples/demo_blocking.cpp`, `demo_callback.cpp`, `demo_common.hpp` | Demos that feed zero-filled input to 1..N networks and check FIFO order and `user_arg` |
 | `tests/*.cpp` | Host unit tests (`ctest`) |
-| `CMakeLists.txt`, `setup.sh`, `run.sh`, `session.log` | Build, run, and the real build/verification output |
+| `CMakeLists.txt`, `setup.sh`, `run.sh`, `session.log` | Build (all targets), run the demos, and the real build/verification output |
+| `examples/common/` | dxpipe pipeline framework, elements, model plug-ins, and `download.sh` (helpers shared by the examples' `get_assets.sh`) |
+| `examples/<name>/get_assets.sh`, `run.sh` | Per example: fetch its models and media, and run it |
 
 ## Verification
 **Done on the build host (no DX-M1), recorded in `session.log`:**
