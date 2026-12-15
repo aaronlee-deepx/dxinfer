@@ -401,7 +401,7 @@ int main(int argc, char** argv)
         ic.infer_threads = opt.infer_threads;
         ic.dxinfer_stats = opt.stats;
         ic.buffer_count = plan.in_flight;  // 0 = dx-runtime default
-        ic.extra_result_buffers = static_cast<int>(plan.after.capacity) + n.post_workers + 2;  // results at post-processing
+        ic.extra_result_buffers = static_cast<int>(plan.after.capacity) + n.post_workers * 6;  // results at post-processing
         auto& inf = p.make<dxelements::InferElement>(ic);
         auto& post = p.make<dxelements::PostprocessElement>(n.key + "_post", n.factory->createPostprocessor(), n.post_workers);
         dxelements::RenderElement::Config rc;
