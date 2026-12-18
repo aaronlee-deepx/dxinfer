@@ -15,15 +15,12 @@ What happens in a run:
 
 ## Quick start
 ```bash
-# 1. models: download both from the DEEPX model zoo into ./models/
-#    (the names are the dx_app model registry entries "yolo26n" and "resnet18")
-mkdir -p models   # models/yolo26-n_640x640.dxnn   models/resnet18_224x224.dxnn
+# 1. build: once, from the library folder two levels up (needs OpenCV: sudo apt install libopencv-dev)
+../../setup.sh
 
-# 2. images: 25 COCO val2017 photos + 25 ImageNet samples (default; -n N for 1..50 of each)
-./get_images.sh            # or: ./get_images.sh -n 20      ./get_images.sh --list  (show URLs only)
-
-# 3. build: once, from the library folder two levels up (needs OpenCV: sudo apt install libopencv-dev)
-(cd ../.. && cmake -S . -B build && cmake --build build -j)
+# 2. models + images: yolo26-n_640x640.dxnn and resnet18_224x224.dxnn into ./models/ (DEEPX model zoo),
+#    25 COCO val2017 photos + 25 ImageNet samples into ./images/ (default; -n N for 1..50 of each)
+./get_assets.sh            # or: ./get_assets.sh -n 20      ./get_assets.sh --list  (image URLs only)
 
 # 4. run
 ./run.sh                    # defaults: 10 images per network, output/ next to this README
@@ -49,12 +46,20 @@ mkdir -p models   # models/yolo26-n_640x640.dxnn   models/resnet18_224x224.dxnn
 
 `--ort off` on yolo26-n returns the NPU's raw heads. The demo then decodes them itself with the DFL path, which is the "faster option" the auto-ORT hint describes.
 
-## get_images.sh
+## get_assets.sh
+Downloads the two models (from `sdk.deepx.ai`, skipped when already in `models/`) and the test images. When a server can't be reached it prints the links and folders instead and finishes without an error. It never builds.
+
+| File | Put it in | Link |
+|---|---|---|
+| `yolo26-n_640x640.dxnn` | `models/` | https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_5_0/yolo26-n_640x640.dxnn |
+| `resnet18_224x224.dxnn` | `models/` | https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_5_0/resnet18_224x224.dxnn |
+
 | Option | Meaning |
 |---|---|
 | `-n, --count N` | Images per folder, the same N for detection and classification. Default 25, range 1–50. |
 | `--list` | Print the URLs that would be downloaded, and download nothing. |
 | `target_dir` | Where `image_object_detection/` and `image_classification/` are created. Default `images/`. |
+| `--videos` | Accepted so every example's `get_assets.sh` takes the same options (`setup.sh --assets --videos`); this example has no videos. |
 
 - **Image choice:** the script picks the N images spread evenly over its list of 50, so even a small N covers varied ImageNet classes.
 - **Existing files:** files already in the folders are kept. A folder can therefore hold more than N images, and the demo uses the first `--count` of them in sorted order.
@@ -69,7 +74,7 @@ mkdir -p models   # models/yolo26-n_640x640.dxnn   models/resnet18_224x224.dxnn
 **Why it doesn't reuse dx_app's C++ processors directly:** they take `dxrt::TensorPtrs` from `dxrt_api.h`, while dxinfer is built on the header-only `dxrt_cxx_api.h`. Each header defines its own `dxrt::Tensor`, so the two can't be linked into one program safely. The model-specific logic was therefore ported from dx_app's `yolo26-n_640x640` and `resnet` factories, the letterbox preprocessor, and the YOLOv26 and EfficientNet postprocessors.
 
 ## Troubleshooting
-- **`model not found`:** download the model into `models/`, or pass `--det` / `--cls`.
-- **`need at least 10 images`:** run `./get_images.sh`, or point `--det-dir` / `--cls-dir` at your own folders.
-- **`get_images.sh` prints a certificate hint:** the network inspects HTTPS with its own root certificate. Install it in Linux (`sudo update-ca-certificates`), or download the images elsewhere and copy them in.
-- **`multi_model_demo is not built`:** install OpenCV, then rebuild. CMake prints `multi_model_demo skipped: OpenCV not found` when OpenCV is missing.
+- **`model not found` / `missing models/...`:** run `./get_assets.sh`, or pass `--det` / `--cls`.
+- **`no test images` / `need at least 10 images`:** run `./get_assets.sh`, or point `--det-dir` / `--cls-dir` at your own folders. `run.sh` no longer downloads them itself.
+- **`get_assets.sh` prints a certificate hint:** the network inspects HTTPS with its own root certificate. Install it in Linux (`sudo update-ca-certificates`), or download the images elsewhere and copy them in.
+- **`multi_model_demo is not built`:** install OpenCV, then build with `../../setup.sh`. CMake prints `multi_model_demo skipped: OpenCV not found` when OpenCV is missing.

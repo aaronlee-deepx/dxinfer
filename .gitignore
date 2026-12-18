@@ -3,3 +3,8 @@ build/
 examples/multi_model/models/
 examples/multi_model/images/
 examples/multi_model/output*/
+examples/multi_net_stream/models/
+examples/multi_net_stream/videos/
+examples/*/claude-session.*
+examples/*/claude-stream.jsonl
+examples/*/session.log
