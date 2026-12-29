@@ -48,10 +48,18 @@ struct GuiWindow::Impl {
     ID3D11DeviceContext* ctx = nullptr;
     IDXGISwapChain* chain = nullptr;
     ID3D11RenderTargetView* target = nullptr;
-    ID3D11Texture2D* video = nullptr;
-    ID3D11ShaderResourceView* video_view = nullptr;
-    int video_w = 0, video_h = 0;
-    std::shared_ptr<const dxpipe::Frame> shown;
+    struct Video {
+        ID3D11Texture2D* tex = nullptr;
+        ID3D11ShaderResourceView* view = nullptr;
+        int w = 0, h = 0;
+        std::shared_ptr<const dxpipe::Frame> shown;
+        void clear()
+        {
+            release(view);
+            release(tex);
+            shown.reset();
+        }
+    } videos[kVideos];
     UINT resize_w = 0, resize_h = 0;
     float scale = 1;
     bool closed = false, imgui = false;
@@ -64,8 +72,7 @@ struct GuiWindow::Impl {
             ImGui_ImplWin32_Shutdown();
             ImGui::DestroyContext();
         }
-        release(video_view);
-        release(video);
+        for (Video& v : videos) v.clear();
         release(target);
         release(chain);
         release(ctx);
@@ -232,14 +239,14 @@ void GuiWindow::end()
     if (IsIconic(d.hwnd) || hr == DXGI_STATUS_OCCLUDED) Sleep(30);
 }
 
-uint64_t GuiWindow::texture(const std::shared_ptr<const dxpipe::Frame>& frame)
+uint64_t GuiWindow::texture(int slot, const std::shared_ptr<const dxpipe::Frame>& frame)
 {
     Impl& d = *impl_;
+    Impl::Video& v = d.videos[slot];
     if (!frame) return 0;
-    if (frame != d.shown) {
-        if (!d.video || d.video_w != frame->width() || d.video_h != frame->height()) {
-            release(d.video_view);
-            release(d.video);
+    if (frame != v.shown) {
+        if (!v.tex || v.w != frame->width() || v.h != frame->height()) {
+            v.clear();
             D3D11_TEXTURE2D_DESC t = {};
             t.Width = static_cast<UINT>(frame->width());
             t.Height = static_cast<UINT>(frame->height());
@@ -249,21 +256,23 @@ uint64_t GuiWindow::texture(const std::shared_ptr<const dxpipe::Frame>& frame)
             t.Usage = D3D11_USAGE_DYNAMIC;
             t.BindFlags = D3D11_BIND_SHADER_RESOURCE;
             t.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-            check(d.dev->CreateTexture2D(&t, nullptr, &d.video), "CreateTexture2D");
-            check(d.dev->CreateShaderResourceView(d.video, nullptr, &d.video_view), "CreateShaderResourceView");
-            d.video_w = frame->width();
-            d.video_h = frame->height();
+            check(d.dev->CreateTexture2D(&t, nullptr, &v.tex), "CreateTexture2D");
+            check(d.dev->CreateShaderResourceView(v.tex, nullptr, &v.view), "CreateShaderResourceView");
+            v.w = frame->width();
+            v.h = frame->height();
         }
         D3D11_MAPPED_SUBRESOURCE map;
-        check(d.ctx->Map(d.video, 0, D3D11_MAP_WRITE_DISCARD, 0, &map), "Map");
+        check(d.ctx->Map(v.tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &map), "Map");
         const cv::Mat bgr(frame->height(), frame->width(), CV_8UC3, const_cast<uint8_t*>(frame->data()), frame->stride());
         cv::Mat rgba(frame->height(), frame->width(), CV_8UC4, map.pData, map.RowPitch);
         cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
-        d.ctx->Unmap(d.video, 0);
-        d.shown = frame;
+        d.ctx->Unmap(v.tex, 0);
+        v.shown = frame;
     }
-    return reinterpret_cast<uint64_t>(d.video_view);
+    return reinterpret_cast<uint64_t>(v.view);
 }
+
+void GuiWindow::forget(int slot) { impl_->videos[slot].clear(); }
 
 void GuiWindow::screenshot(const std::string& path) { impl_->shot = path; }
 void* GuiWindow::handle() const { return impl_->hwnd; }

@@ -33,8 +33,14 @@ Settings load_settings(const std::string& path)
     if (d.HasParseError() || !d.IsObject()) throw std::runtime_error("settings file is damaged: " + path);
     const auto t = d.FindMember("threshold");
     if (t != d.MemberEnd() && t->value.IsNumber()) s.threshold = t->value.GetFloat();
-    const std::string src = text(d, "source");
-    if (!src.empty()) s.source = src;
+    const auto st = d.FindMember("streams");
+    if (st != d.MemberEnd() && st->value.IsArray()) {
+        s.streams.clear();
+        for (const auto& v : st->value.GetArray())
+            if (v.IsString() && v.GetStringLength() > 0 && s.streams.size() < 6) s.streams.push_back(v.GetString());
+    } else if (!text(d, "source").empty()) {  // written by the version with one source
+        s.streams = {text(d, "source")};
+    }
     const auto ev = d.FindMember("events");
     if (ev != d.MemberEnd() && ev->value.IsArray())
         for (const auto& e : ev->value.GetArray()) {
@@ -53,8 +59,10 @@ void save_settings(const std::string& path, const Settings& s)
     w.StartObject();
     w.Key("threshold");
     w.Double(static_cast<double>(s.threshold));
-    w.Key("source");
-    str(s.source);
+    w.Key("streams");
+    w.StartArray();
+    for (const std::string& v : s.streams) str(v);
+    w.EndArray();
     w.Key("events");
     w.StartArray();
     for (const SavedEvent& e : s.events) {

@@ -12,3 +12,4 @@ examples/*/session.log
 *.onnx
 examples/clip_events/models/
 examples/clip_events/data/
+examples/clip_events/demo-data/

@@ -184,16 +184,18 @@ static void settings_round_trip()
 {
     const std::string p = "test_clip_events_settings.json";
     std::remove(p.c_str());
-    CHECK(load_settings(p).events.empty() && load_settings(p).source == "0");
+    CHECK(load_settings(p).events.empty() && load_settings(p).streams == std::vector<std::string>{"0"});
     Settings s;
     s.threshold = 0.07f;
-    s.source = "C:\\videos\\a \"b\".mp4";
+    s.streams = {"C:\\videos\\a \"b\".mp4", "0"};
     s.events = {{"a dog", ""}, {"people in a hallway", "an empty hallway"}};
     save_settings(p, s);
     save_settings(p, s);  // over an existing file
     const Settings r = load_settings(p);
-    CHECK(std::fabs(r.threshold - 0.07f) < 1e-6f && r.source == s.source && r.events.size() == 2);
+    CHECK(std::fabs(r.threshold - 0.07f) < 1e-6f && r.streams == s.streams && r.events.size() == 2);
     CHECK(r.events.size() == 2 && r.events[1].opposite == "an empty hallway");
+    std::ofstream(p) << "{\"source\": \"1\", \"events\": [{\"prompt\": \"a dog\"}]}";  // file of the one-source version
+    CHECK(load_settings(p).streams == std::vector<std::string>{"1"} && load_settings(p).events.size() == 1);
     std::ofstream(p) << "{ \"threshold\": ";
     CHECK_THROWS(load_settings(p), std::runtime_error);
     std::remove(p.c_str());

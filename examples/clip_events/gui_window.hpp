@@ -1,4 +1,4 @@
-// Window, Direct3D 11 device and Dear ImGui frame loop, plus the video texture.
+// Window, Direct3D 11 device and Dear ImGui frame loop, plus one texture per video.
 #pragma once
 
 #include "pipeline/frame.hpp"
@@ -20,8 +20,10 @@ public:
     bool begin();
     /// Draw and wait for the screen.
     void end();
-    /// Upload a video frame (only when it is another one); the result is an ImTextureID.
-    uint64_t texture(const std::shared_ptr<const dxpipe::Frame>& frame);
+    static constexpr int kVideos = 6;
+    /// Upload a frame of video `slot` (only when it is another one); the result is an ImTextureID.
+    uint64_t texture(int slot, const std::shared_ptr<const dxpipe::Frame>& frame);
+    void forget(int slot);  ///< the video is gone: free its texture and frame
     /// Save the next drawn frame as a PNG.
     void screenshot(const std::string& path);
     void* handle() const;

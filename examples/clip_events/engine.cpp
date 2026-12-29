@@ -1,13 +1,14 @@
 #include "engine.hpp"
 
 #include "clip_preprocess.hpp"
-#include "elements/infer.hpp"
 #include "elements/preprocess.hpp"
 #include "elements/video_source.hpp"
+#include "image_encoder.hpp"
+#include "models/model_api.hpp"
 #include "pipeline/pipeline.hpp"
 
+#include <atomic>
 #include <chrono>
-#include <deque>
 #include <stdexcept>
 
 namespace clipev {
@@ -25,31 +26,24 @@ double unix_now()
 /// what is highlighted always match.
 class ScoreSink : public dxpipe::Element {
 public:
-    ScoreSink(EventScorer& s, bool live, std::function<void(double)> on_scored)
-        : Element("score"), scorer_(s), live_(live), on_scored_(std::move(on_scored)), now_(live ? unix_now() : 0.0)
+    ScoreSink(EventScorer& s, std::shared_ptr<ImageEncoder> enc, bool unix_clock, std::function<void(double)> on_scored)
+        : Element("score"), scorer_(s), enc_(std::move(enc)), unix_clock_(unix_clock), on_scored_(std::move(on_scored)),
+          now_(unix_clock ? unix_now() : 0.0)
     {
     }
 
-    std::shared_ptr<const dxpipe::Frame> latest(uint64_t* seq) const
+    std::shared_ptr<const dxpipe::Frame> latest() const
     {
         std::lock_guard<std::mutex> lk(m_);
-        if (seq) *seq = frames_;
         return frame_;
     }
-    double now() const { return live_ ? unix_now() : now_.load(); }
+    double now() const { return unix_clock_ ? unix_now() : now_.load(); }
     uint64_t frames() const
     {
         std::lock_guard<std::mutex> lk(m_);
         return frames_;
     }
-    double fps() const
-    {
-        std::lock_guard<std::mutex> lk(m_);
-        const auto t = dxpipe::Clock::now();
-        size_t n = 0;
-        for (const auto& s : times_) n += t - s < std::chrono::seconds(1) ? 1u : 0u;
-        return static_cast<double>(n);
-    }
+    double fps() const { return recent_.per_second(); }
 
 protected:
     void process(dxpipe::Packet&& p) override
@@ -59,37 +53,38 @@ protected:
         const auto& tensors = out->result.tensors();
         if (tensors.size() != 1 || tensors[0].bytes == 0 || tensors[0].bytes % sizeof(float) != 0)
             throw std::runtime_error("the model does not return one float embedding: not a CLIP image encoder");
-        const double t = live_ ? unix_now() : static_cast<double>(p.pts_ms) / 1000.0;
+        const double t = unix_clock_ ? unix_now() : static_cast<double>(p.pts_ms) / 1000.0;
         scorer_.update(tensors[0].as<float>(), static_cast<size_t>(tensors[0].bytes / sizeof(float)), t);
         if (on_scored_) on_scored_(t);
-        const auto done = dxpipe::Clock::now();
-        record_latency_us(std::chrono::duration<double, std::micro>(done - p.t_capture).count());
+        const double ms = std::chrono::duration<double, std::milli>(dxpipe::Clock::now() - p.t_capture).count();
+        record_latency_us(ms * 1000.0);
+        recent_.add(ms);
+        enc_->latency.add(ms);
 
         std::lock_guard<std::mutex> lk(m_);
         now_ = t;
         frame_ = p.frame_shared();
         ++frames_;
-        times_.push_back(done);
-        while (done - times_.front() >= std::chrono::seconds(1)) times_.pop_front();
     }
     void on_eos() override { scorer_.finish(now()); }
 
 private:
     EventScorer& scorer_;
-    const bool live_;
+    const std::shared_ptr<ImageEncoder> enc_;
+    const bool unix_clock_;
     const std::function<void(double)> on_scored_;
     std::atomic<double> now_;
     mutable std::mutex m_;
     std::shared_ptr<const dxpipe::Frame> frame_;
     uint64_t frames_ = 0;
-    std::deque<dxpipe::Clock::time_point> times_;
+    RecentStats recent_;
 };
 
 struct Engine::Run {
     dxpipe::Pipeline pipe;
     dxelements::VideoSource* src = nullptr;
     dxelements::PreprocessElement* prep = nullptr;
-    dxelements::InferElement* infer = nullptr;
+    EncodeElement* encode = nullptr;
     ScoreSink* sink = nullptr;
 };
 
@@ -103,7 +98,7 @@ std::shared_ptr<Engine::Run> Engine::run() const
     return run_;
 }
 
-void Engine::start(const std::string& source)
+void Engine::start(const std::string& source, std::shared_ptr<ImageEncoder> encoder)
 {
     stop();
     std::lock_guard<std::mutex> control(control_m_);
@@ -112,13 +107,15 @@ void Engine::start(const std::string& source)
     dxelements::VideoSource::Config sc;
     sc.uri = source;
     sc.pace_native = cfg_.pace_native;
+    sc.loop = cfg_.loop;
+    sc.pool_frames = 12;
     sc.camera_api = cfg_.camera_api;
     sc.camera_width = 1280;  // for the picture on screen; the network sees 256x256
     sc.camera_height = 720;
     r->src = &r->pipe.make<dxelements::VideoSource>(sc);
-    const bool live = r->src->is_live();
+    const bool live = r->src->is_live() || cfg_.loop;
 
-    // Live: newest frame wins, dropped only before the NPU. Files: every frame.
+    // Live and looping: newest frame wins, dropped only before the NPU. Files played once: every frame.
     const dxpipe::QueueOptions front = live ? dxpipe::QueueOptions(1, dxpipe::DropPolicy::DropOldest)
                                             : dxpipe::QueueOptions(4, dxpipe::DropPolicy::Block);
     const dxpipe::QueueOptions after(live ? 1 : 4, dxpipe::DropPolicy::Block);
@@ -127,20 +124,13 @@ void Engine::start(const std::string& source)
     pc.pool_tensors = front.capacity + 4;
     r->prep = &r->pipe.make<dxelements::PreprocessElement>(pc, std::make_shared<ClipPreprocessor>());
 
-    dxelements::InferElement::Config ic;
-    ic.name = "clip";
-    ic.model = cfg_.model;
-    ic.exec = dxinfer::ExecMode::Async;  // RunAsync: the next frame is fed while earlier ones are on the NPU
-    ic.buffer_count = live ? 3 : 0;      // frames in flight; 0 = dx-runtime default
-    ic.extra_result_buffers = static_cast<int>(after.capacity) + 4;
-    r->infer = &r->pipe.make<dxelements::InferElement>(ic);
-    r->sink = &r->pipe.make<ScoreSink>(scorer_, live, cfg_.on_scored);
+    r->encode = &r->pipe.make<EncodeElement>(encoder);
+    r->sink = &r->pipe.make<ScoreSink>(scorer_, encoder, live, cfg_.on_scored);
 
     r->pipe.link(*r->src, *r->prep, front);
-    r->pipe.link(*r->prep, *r->infer, front);
-    r->pipe.link(*r->infer, *r->sink, after);
+    r->pipe.link(*r->prep, *r->encode, front);
+    r->pipe.link(*r->encode, *r->sink, after);
     r->pipe.start();  // throws: nothing is left running
-    live_ = live;
     std::lock_guard<std::mutex> lk(m_);
     run_ = std::move(r);
 }
@@ -171,11 +161,11 @@ std::string Engine::error() const
     return r ? r->pipe.error() : std::string();
 }
 
-std::shared_ptr<const dxpipe::Frame> Engine::latest(uint64_t* seq) const
+std::shared_ptr<const dxpipe::Frame> Engine::latest() const
 {
     const auto r = run();
     if (!r) return nullptr;
-    return r->sink->latest(seq);
+    return r->sink->latest();
 }
 
 double Engine::now() const
@@ -192,8 +182,8 @@ EngineStats Engine::stats() const
     s.fps = r->sink->fps();
     s.frames = r->sink->frames();
     s.latency_ms = r->sink->stats().latency.p50 / 1000.0;
-    s.npu_ms = r->infer->stats().latency.p50 / 1000.0;
-    s.dropped = r->prep->stats().input.dropped + r->infer->stats().input.dropped;
+    s.inference_ms = r->encode->stats().latency.p50 / 1000.0;
+    s.dropped = r->prep->stats().input.dropped + r->encode->stats().input.dropped;
     s.width = r->src->width();
     s.height = r->src->height();
     s.source_fps = r->src->fps();

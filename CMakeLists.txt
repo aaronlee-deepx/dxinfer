@@ -154,6 +154,7 @@ if(DXINFER_BUILD_CLIP_EVENTS)
     add_library(clip_events_engine STATIC
       examples/clip_events/clip_preprocess.cpp
       examples/clip_events/engine.cpp
+      examples/clip_events/image_encoder.cpp
       examples/clip_events/text_encoder.cpp)
     set_target_properties(clip_events_engine PROPERTIES CXX_STANDARD 17)
     target_include_directories(clip_events_engine SYSTEM PRIVATE ${DXINFER_ORT_INCLUDE})

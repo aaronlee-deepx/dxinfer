@@ -8,6 +8,7 @@
 #include <shellapi.h>
 
 #include <ctime>
+#include <cwchar>
 
 namespace clipev {
 
@@ -61,17 +62,24 @@ std::vector<std::string> list_cameras()
     return names;
 }
 
-std::string pick_video_file(void* owner)
+std::vector<std::string> pick_video_files(void* owner)
 {
-    wchar_t file[4096] = L"";
+    std::vector<wchar_t> file(32768, L'\0');
     OPENFILENAMEW o = {};
     o.lStructSize = sizeof(o);
     o.hwndOwner = static_cast<HWND>(owner);
     o.lpstrFilter = L"Video files\0*.mp4;*.mov;*.avi;*.mkv;*.webm;*.m4v;*.wmv\0All files\0*.*\0";
-    o.lpstrFile = file;
-    o.nMaxFile = 4096;
-    o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-    return GetOpenFileNameW(&o) ? narrow(file) : std::string();
+    o.lpstrFile = file.data();
+    o.nMaxFile = static_cast<DWORD>(file.size());
+    o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    std::vector<std::string> out;
+    if (!GetOpenFileNameW(&o)) return out;
+    // one file: its path. Several: folder \0 name \0 name \0 \0
+    const wchar_t* p = file.data();
+    const std::string first = narrow(p);
+    for (p += std::wcslen(p) + 1; *p; p += std::wcslen(p) + 1) out.push_back(first + "\\" + narrow(p));
+    if (out.empty()) out.push_back(first);
+    return out;
 }
 
 std::string program_dir()

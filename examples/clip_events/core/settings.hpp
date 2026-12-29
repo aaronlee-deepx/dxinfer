@@ -13,7 +13,7 @@ struct SavedEvent {
 
 struct Settings {
     float threshold = 0.05f;
-    std::string source = "0";
+    std::vector<std::string> streams{"0"};  ///< camera index, file or URL; at most 6
     std::vector<SavedEvent> events;
 };
 

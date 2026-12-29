@@ -1,7 +1,8 @@
 # clip_events: find events in live video by describing them (Windows)
 
 Type what to look for, for example "a person wearing a helmet". The prompt turns **blue** while it is seen in the
-video. Up to 10 prompts at once; add, edit and remove them while the video runs.
+video. Up to 6 videos (cameras and files) and 10 prompts at once; add, edit and remove both while it runs. Every video
+has a frame in its own colour, and a prompt shows the colour of every video it is seen in.
 
 | Part | Where it runs |
 |---|---|
@@ -32,12 +33,33 @@ The script checks this when it is given a prompt bank made for the image encoder
 ```powershell
 .\build\bin\Release\clip_events.exe
 ```
-Choose a camera or "Video file...", press **Start**, type a prompt and press Enter.
+Add a camera or "Video files..." (several at once is fine), type a prompt and press Enter. Files play in a loop.
 
-- **Threshold**: one level for all prompts, the white tick on every score bar. Lower finds more, with more false alarms.
+- **Videos**: the frame colour and number stay with a video while it is open. Its own frame rate is at the top right.
+- **Numbered squares** on a prompt: one per video, filled while the prompt matches there. The dots on the line are the scores,
+  the white tick is the threshold.
+- **Bottom line**: inferences per second of all videos together, and the average time from a picture arriving to its result.
+- **Threshold**: one level for all prompts and videos. Lower finds more, with more false alarms.
 - **...** on a prompt: an optional *opposite*. **x** removes the prompt.
 - **Event log**: every match with its start and length. Also appended to `examples\clip_events\data\events.csv`.
-- Prompts, threshold and source are remembered in `data\settings.json`.
+- Prompts, threshold and videos are remembered in `data\settings.json`. **Start all** opens them again.
+
+### Demo set
+```powershell
+powershell -ExecutionPolicy Bypass -File .\examples\clip_events\demo.ps1
+```
+Five of the DEEPX sample videos (default folder `$HOME\dx_assets\videos`, or `-Videos DIR`), the first camera, and nine
+prompts checked on them. `-Reset` restores the set. It has its own settings in `demo-data\`.
+
+| Video | Prompts that match |
+|---|---|
+| `dogs.mp4` | dogs playing on grass |
+| `snowboard.mp4` | a snowboarder on a ski slope |
+| `dance-group.mov` | a group of people dancing |
+| `blackbox-city-road.mp4` | cars driving on a city road |
+| `drone-city-road.mov` | cars driving on a city road; an aerial view of city streets |
+| camera | a person sitting in an office; a person showing thumbs up; a person holding a phone to the ear |
+| none | a fire with smoke |
 
 ### On another PC, without building
 Copy these into one folder and start `clip_events.exe`:
@@ -94,6 +116,7 @@ comes from that one clip.
 ## Measured (Core Ultra 7 356H, M1 on PCIe Gen3 x4, SDK 2.5.0)
 | | |
 |---|---|
+| 5 videos and a camera, 9 prompts | 169 fps in total, every video at its own speed, about 25 ms from picture to result, 4 to 5 CPU threads |
 | Camera 1280x720 at 30 fps, 10 prompts | 30 fps, nothing dropped, about 18 ms from picture to result (camera and screen delay not included) |
 | Video file as fast as possible | about 180 fps |
 
@@ -109,7 +132,9 @@ python tools/export_text_encoder.py --out models/clip-text_vit-b32_datacomp-s34b
 |---|---|
 | `core/` | tokenizer, matching rule, settings; no NPU, OpenCV or ONNX Runtime; tested by `tests/test_clip_events.cpp` |
 | `clip_preprocess.*` | frame to network input |
-| `engine.*` | source, preprocessing, NPU and scoring as one dxpipe pipeline |
+| `engine.*` | one video: source, preprocessing, NPU and scoring as one dxpipe pipeline |
+| `image_encoder.*` | the network on the NPU, loaded once and shared by all videos |
 | `text_encoder.*` | ONNX Runtime text encoder and its background thread |
 | `gui_main.cpp`, `gui_window.*`, `gui_platform.*` | the window (Dear ImGui, Direct3D 11) |
 | `cli_main.cpp` | the engine without a window |
+| `demo.ps1` | starts the demo set |
