@@ -16,13 +16,13 @@ video. Up to 10 prompts at once; add, edit and remove them while the video runs.
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\setup.ps1
    ```
-3. Put three files into `examples\clip_events\models\` (not in git):
+3. Put three files into `examples\clip_events\models\`. They are not in git, and `setup.ps1` does not fetch them:
 
-   | File | From |
-   |---|---|
-   | `clip-img_vit-b32_256x256_datacomp-s34b-b86k.dxnn` | the DEEPX model zoo |
-   | `clip-text_vit-b32_datacomp-s34b-b86k.onnx` | `tools/export_text_encoder.py` (see below) |
-   | `clip-bpe-merges.txt` | the same script |
+   | File | Size | What it is | Where to get it |
+   |---|---|---|---|
+   | `clip-img_vit-b32_256x256_datacomp-s34b-b86k.dxnn` | 179 MB | image encoder for the M1 | [DEEPX model zoo, 2_4_0](https://sdk.deepx.ai/modelzoo/q-lite-dxnn/2_4_0/clip-img_vit-b32_256x256_datacomp-s34b-b86k.dxnn), the build tested here |
+   | `clip-text_vit-b32_datacomp-s34b-b86k.onnx` | 254 MB | text encoder for the host | no download: make it once with [tools/export_text_encoder.py](#text-encoder-export), or copy it from a PC that has it |
+   | `clip-bpe-merges.txt` | 0.5 MB | word pieces for the tokenizer | written by the same script, next to the `.onnx` |
 
 Both encoders must come from the same checkpoint, `laion/CLIP-ViT-B-32-256x256-DataComp-s34B-b86K`. Vectors of
 different checkpoints cannot be compared, and nothing would report an error: the scores would just be meaningless.
@@ -39,6 +39,19 @@ Choose a camera or "Video file...", press **Start**, type a prompt and press Ent
 - **Event log**: every match with its start and length. Also appended to `examples\clip_events\data\events.csv`.
 - Prompts, threshold and source are remembered in `data\settings.json`.
 
+### On another PC, without building
+Copy these into one folder and start `clip_events.exe`:
+```
+clip_events.exe                          from build\bin\Release
+onnxruntime.dll                             "   (keep it beside the .exe: Windows has its own older copy)
+opencv_world4100.dll                        "
+opencv_videoio_ffmpeg4100_64.dll            "   (video files)
+opencv_videoio_msmf4100_64.dll              "   (cameras)
+models\                                  the three files from step 3 above
+```
+That PC also needs an M1 with the DEEPX SDK 2.5.0 (driver and `dxrt.dll`) and the Microsoft Visual C++ 2015-2022
+Redistributable (x64). Settings and the event log then go to `data\` in the same folder.
+
 `clip_events_cli.exe` runs the same engine without a window, for tests and measurements (`--help`).
 
 ## How a match is decided
@@ -46,6 +59,10 @@ Choose a camera or "Video file...", press **Start**, type a prompt and press Ent
 score = cos(image, prompt) - average of cos(image, neutral prompt)      9 fixed neutral prompts: "a photo", "a scene" ...
 match = score above the threshold, and if an opposite is set: cos(image, prompt) - cos(image, opposite) > 0.03
 ```
+Why the threshold is a small number: a CLIP cosine is not a percentage. In the test below it was about 0.27 when the event
+was there, 0.09 when it was not, and 0.17 for the neutral prompts. Minus the neutral level that leaves about +0.10 and
+-0.08, so a useful threshold is a few hundredths. 0.05 was the best single value on the test videos.
+
 Scores are averaged over about 0.3 s and a match ends slightly below the level at which it starts, so prompts do not flicker.
 
 Measured on 24 sample videos (381 frames, 22 prompts, 6 of which never happen; best shared threshold for each method):
@@ -55,10 +72,14 @@ Measured on 24 sample videos (381 frames, 22 prompts, 6 of which never happen; b
 | Plain cosine | 76 % | 25 | 0.83 |
 | **Minus 9 neutral prompts** (used here) | 83 % | 29 | 0.87 |
 | Minus "a photo" only | 75 % | 75 | 0.77 |
+| Minus the subject only ("a photo of a person" ...) | 55 % | 74 | 0.63 |
 | Minus the opposite only | 54 % | 189 | 0.52 |
 
 The gain over the plain cosine is likely, not certain (better in 90 % of resamples over videos). The labels were made by
 one annotator on single frames, without the 0.3 s averaging. Tune the threshold on your own camera.
+
+**Why not the subject as the reference:** it removes the very thing the prompt describes. "a close-up of a hand" minus
+"a photo of a hand" leaves almost nothing (0 of 32 found, against 32 with the neutral prompts).
 
 **When to set an opposite:** when the same place looks alike with and without the event. "two people walking in a
 hallway" also scores high for the empty hallway; with the opposite "an empty hallway" it does not. The 0.03 margin
