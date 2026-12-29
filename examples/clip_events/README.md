@@ -45,9 +45,8 @@ Add a camera or "Video files..." (several at once is fine), type a prompt and pr
 - Prompts, threshold and videos are remembered in `data\settings.json`. **Start all** opens them again.
 
 ### Demo set
-```powershell
-powershell -ExecutionPolicy Bypass -File .\examples\clip_events\demo.ps1
-```
+Double-click `examples\clip_events\demo.bat`, or run it in a terminal (`demo.bat -Reset`). It starts `demo.ps1`.
+
 Five of the DEEPX sample videos, the first camera, and nine prompts checked on them. The videos are looked for in
 `examples\clip_events\assets\` (374 MB, not in git: two files are over GitHub's 100 MB limit), then in
 `$HOME\dx_assets\videos`; `-Videos DIR` names another folder. `-Reset` restores the set. It has its own settings in `demo-data\`.
@@ -138,4 +137,4 @@ python tools/export_text_encoder.py --out models/clip-text_vit-b32_datacomp-s34b
 | `text_encoder.*` | ONNX Runtime text encoder and its background thread |
 | `gui_main.cpp`, `gui_window.*`, `gui_platform.*` | the window (Dear ImGui, Direct3D 11) |
 | `cli_main.cpp` | the engine without a window |
-| `demo.ps1` | starts the demo set |
+| `demo.bat`, `demo.ps1` | start the demo set |
