@@ -1,12 +1,16 @@
 # Start clip_events with the demo set: five sample videos, one camera, and prompts that were checked on them.
 #
-#   .\demo.ps1                          sample videos from $HOME\dx_assets\videos, first camera
+#   .\demo.ps1                          sample videos from assets\ (else $HOME\dx_assets\videos), first camera
 #   .\demo.ps1 -Videos D:\videos        another folder
 #   .\demo.ps1 -Reset                   back to the original videos and prompts
 #
 # Changes made in the window are kept in demo-data\, apart from your own settings in data\.
-param([string]$Videos = "$HOME\dx_assets\videos", [string]$Camera = '0', [switch]$Reset)
+param([string]$Videos, [string]$Camera = '0', [switch]$Reset)
 $ErrorActionPreference = 'Stop'
+if (-not $Videos) {
+    $Videos = Join-Path $PSScriptRoot 'assets'
+    if (-not (Test-Path (Join-Path $Videos 'dogs.mp4'))) { $Videos = "$HOME\dx_assets\videos" }
+}
 $exe = Join-Path $PSScriptRoot '..\..\build\bin\Release\clip_events.exe'
 if (-not (Test-Path $exe)) { Write-Host 'error: build first: setup.ps1 in the dxinfer folder' -ForegroundColor Red; exit 1 }
 $data = Join-Path $PSScriptRoot 'demo-data'

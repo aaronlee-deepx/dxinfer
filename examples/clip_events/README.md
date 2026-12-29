@@ -48,8 +48,9 @@ Add a camera or "Video files..." (several at once is fine), type a prompt and pr
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\examples\clip_events\demo.ps1
 ```
-Five of the DEEPX sample videos (default folder `$HOME\dx_assets\videos`, or `-Videos DIR`), the first camera, and nine
-prompts checked on them. `-Reset` restores the set. It has its own settings in `demo-data\`.
+Five of the DEEPX sample videos, the first camera, and nine prompts checked on them. The videos are looked for in
+`examples\clip_events\assets\` (374 MB, not in git: two files are over GitHub's 100 MB limit), then in
+`$HOME\dx_assets\videos`; `-Videos DIR` names another folder. `-Reset` restores the set. It has its own settings in `demo-data\`.
 
 | Video | Prompts that match |
 |---|---|
