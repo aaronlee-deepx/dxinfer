@@ -8,3 +8,5 @@ examples/multi_net_stream/videos/
 examples/*/claude-session.*
 examples/*/claude-stream.jsonl
 examples/*/session.log
+*.onnx
+examples/clip_events/models/
