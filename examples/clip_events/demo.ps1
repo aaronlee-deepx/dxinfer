@@ -1,4 +1,4 @@
-# Start clip_events with the demo set: five sample videos, one camera, and prompts that were checked on them.
+# Start clip_events with the demo set: five sample videos, one camera, and prompts for them.
 #
 #   .\demo.ps1                          sample videos from assets\ (else $HOME\dx_assets\videos), first camera
 #   .\demo.ps1 -Videos D:\videos        another folder
@@ -22,8 +22,7 @@ if ($Reset -or -not (Test-Path $file)) {
     $prompts = 'dogs playing on grass', 'a snowboarder on a ski slope', 'a group of people dancing',
                'cars driving on a city road',        # two videos
                'an aerial view of city streets',
-               'a person sitting in an office', 'a person showing thumbs up', 'a person holding a phone to the ear',   # camera
-               'a fire with smoke'                   # in none of them; the 10th place is free for a prompt typed live
+               'a person holding a phone to the ear', 'a person showing peace gesture'   # camera
     $settings = @{
         threshold = 0.05
         streams   = @($names | ForEach-Object { (Resolve-Path (Join-Path $Videos $_)).Path }) + $Camera

@@ -48,7 +48,7 @@ The file dialog opens in the folder the app was started from, then in the folder
 ### Demo set
 Double-click `examples\clip_events\demo.bat`, or run it in a terminal (`demo.bat -Reset`). It starts `demo.ps1`.
 
-Five of the DEEPX sample videos, the first camera, and nine prompts checked on them. The videos are looked for in
+Five of the DEEPX sample videos, the first camera, and seven prompts for them. The videos are looked for in
 `examples\clip_events\assets\` (374 MB, not in git: two files are over GitHub's 100 MB limit), then in
 `$HOME\dx_assets\videos`; `-Videos DIR` names another folder. `-Reset` restores the set. It has its own settings in `demo-data\`.
 
@@ -59,8 +59,7 @@ Five of the DEEPX sample videos, the first camera, and nine prompts checked on t
 | `dance-group.mov` | a group of people dancing |
 | `blackbox-city-road.mp4` | cars driving on a city road |
 | `drone-city-road.mov` | cars driving on a city road; an aerial view of city streets |
-| camera | a person sitting in an office; a person showing thumbs up; a person holding a phone to the ear |
-| none | a fire with smoke |
+| camera | a person holding a phone to the ear; a person showing peace gesture |
 
 ### On another PC, without building
 Copy these into one folder and start `clip_events.exe`:
