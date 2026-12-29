@@ -12,10 +12,28 @@
 #include <cstring>
 #include <stdexcept>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 namespace mm {
 
 namespace {
+
+bool is_dir(const std::string& p)
+{
+    struct stat st;
+    return ::stat(p.c_str(), &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+}
+
+int make_dir(const std::string& p)
+{
+#ifdef _WIN32
+    return ::_mkdir(p.c_str());
+#else
+    return ::mkdir(p.c_str(), 0755);
+#endif
+}
 
 std::string lower_ext(const std::string& p)
 {
@@ -50,8 +68,7 @@ void label_box(cv::Mat& img, const std::string& text, cv::Point at, const cv::Sc
 
 std::vector<std::string> list_images(const std::string& dir)
 {
-    struct stat st;
-    if (::stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+    if (!is_dir(dir))
         throw std::runtime_error("image directory not found: " + dir);
     std::vector<cv::String> all;
     cv::glob(dir + "/*", all, false);
@@ -116,8 +133,9 @@ void make_dirs(const std::string& path)
 {
     std::string cur;
     for (size_t i = 0; i <= path.size(); ++i) {
-        if (i == path.size() || path[i] == '/') {
-            if (!cur.empty() && ::mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST)
+        if (i == path.size() || path[i] == '/' || path[i] == '\\') {
+            // is_dir first: mkdir on a drive ("C:") fails with something else than EEXIST
+            if (!cur.empty() && !is_dir(cur) && make_dir(cur) != 0 && errno != EEXIST)
                 throw std::runtime_error("cannot create directory " + cur + ": " + std::strerror(errno));
         }
         if (i < path.size()) cur += path[i];
@@ -126,7 +144,7 @@ void make_dirs(const std::string& path)
 
 std::string stem(const std::string& path)
 {
-    const size_t slash = path.find_last_of('/');
+    const size_t slash = path.find_last_of("/\\");
     std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
     const size_t dot = name.find_last_of('.');
     return dot == std::string::npos ? name : name.substr(0, dot);

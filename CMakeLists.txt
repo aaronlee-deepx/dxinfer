@@ -12,10 +12,18 @@ endif()
 
 option(DXINFER_BUILD_EXAMPLES "Build demo_blocking / demo_callback" ON)
 option(DXINFER_BUILD_TESTS "Build host unit tests (no NPU needed)" ON)
-set(DXRT_INSTALLED_DIR "/usr/local" CACHE PATH "dx_rt install prefix")
+# Windows: the DEEPX SDK installer sets DEEPX_SDK_DIR to the active version.
+if(WIN32 AND DEFINED ENV{DEEPX_SDK_DIR})
+  file(TO_CMAKE_PATH "$ENV{DEEPX_SDK_DIR}" DXINFER_DEFAULT_DXRT_DIR)
+else()
+  set(DXINFER_DEFAULT_DXRT_DIR "/usr/local")
+endif()
+set(DXRT_INSTALLED_DIR "${DXINFER_DEFAULT_DXRT_DIR}" CACHE PATH "dx_rt install prefix")
 
-if(MSVC)                              # portable warning flags (Windows build is a later project)
-  add_compile_options(/W4)
+if(MSVC)
+  add_compile_options(/W4 /utf-8)
+  # NOMINMAX: <windows.h> must not define min / max. getenv, fopen etc. are used on purpose.
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra)
 endif()
@@ -36,13 +44,20 @@ target_link_libraries(dxinfer_core PUBLIC Threads::Threads)
 
 # dxinfer: the inference classes on top of dxrt::InferenceEngine
 find_package(dxrt REQUIRED HINTS ${DXRT_INSTALLED_DIR})
+# dx_rt 3.x packages export dxrt::dxrt (include directory + full library path). Plain "dxrt" only
+# works when the library is on the linker's default path, which is never the case on Windows.
+if(TARGET dxrt::dxrt)
+  set(DXINFER_DXRT_TARGET dxrt::dxrt)
+else()
+  set(DXINFER_DXRT_TARGET dxrt)
+endif()
 add_library(dxinfer STATIC
   src/network.cpp
   src/inference_base.cpp
   src/blocking_inference.cpp
   src/callback_inference.cpp)
 target_include_directories(dxinfer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dxinfer PUBLIC dxinfer_core dxrt Threads::Threads)
+target_link_libraries(dxinfer PUBLIC dxinfer_core ${DXINFER_DXRT_TARGET} Threads::Threads)
 
 if(DXINFER_BUILD_EXAMPLES)
   foreach(demo demo_blocking demo_callback)

@@ -96,7 +96,7 @@ int parse(int argc, char** argv, Args& a)  // 0 run, 1 error, 2 help
 bool file_exists(const std::string& p)
 {
     struct stat st;
-    return ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+    return ::stat(p.c_str(), &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG;
 }
 
 /// One image of one network: the original (for the overlay) and its preprocessed input.

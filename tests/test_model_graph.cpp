@@ -8,7 +8,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 using namespace dxinfer;
 
@@ -18,9 +20,14 @@ std::string tmp_dir()
 {
     static std::string dir;
     if (dir.empty()) {
+#ifdef _WIN32
+        const char* t = std::getenv("TEMP");
+        dir = t ? t : ".";
+#else
         char tmpl[] = "/tmp/dxinfer_graph_XXXXXX";
         const char* d = mkdtemp(tmpl);
         dir = d ? d : "/tmp";
+#endif
     }
     return dir;
 }
