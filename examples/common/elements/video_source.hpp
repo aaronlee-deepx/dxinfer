@@ -48,6 +48,8 @@ public:
         int reconnect = 3;          ///< network streams: reopen attempts after a read failure
         size_t pool_frames = 24;    ///< frames in the pool (decoded frames alive at once)
         std::string camera_api = "auto";  ///< auto | v4l2 | gstreamer | msmf | dshow | any
+        int camera_width = 0;       ///< size to ask a camera for (it may choose another one); 0 = its default
+        int camera_height = 0;
         int max_width = 1280;       ///< frames larger than max_width x max_height are scaled down
         int max_height = 720;       ///< (aspect kept); 0 = no limit on that side
     };

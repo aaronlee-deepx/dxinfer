@@ -212,7 +212,7 @@ void real_models_if_present()
         "yolo26n_deepx_model/yolo26n.dxnn",
     };
     for (const char* p : paths) {
-        if (access(p, R_OK) != 0) {
+        if (!std::ifstream(p).good()) {
             std::printf("  (skip: %s not found)\n", p);
             continue;
         }

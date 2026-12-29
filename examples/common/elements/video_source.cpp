@@ -61,6 +61,10 @@ bool VideoSource::open()
         const int index = std::stoi(cfg_.uri);
         for (int api : camera_apis(cfg_.camera_api))
             if (cap_.open(index, api)) break;
+        if (cap_.isOpened() && cfg_.camera_width > 0 && cfg_.camera_height > 0) {
+            cap_.set(cv::CAP_PROP_FRAME_WIDTH, cfg_.camera_width);
+            cap_.set(cv::CAP_PROP_FRAME_HEIGHT, cfg_.camera_height);
+        }
         break;
     }
     case Kind::Network:
