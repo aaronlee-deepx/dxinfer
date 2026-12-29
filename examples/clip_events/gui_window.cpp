@@ -52,6 +52,7 @@ struct GuiWindow::Impl {
         ID3D11Texture2D* tex = nullptr;
         ID3D11ShaderResourceView* view = nullptr;
         int w = 0, h = 0;
+        cv::Mat rgba;
         std::shared_ptr<const dxpipe::Frame> shown;
         void clear()
         {
@@ -261,11 +262,15 @@ uint64_t GuiWindow::texture(int slot, const std::shared_ptr<const dxpipe::Frame>
             v.w = frame->width();
             v.h = frame->height();
         }
+        // Convert in normal memory, then copy row by row: mapped texture memory is uncached, and cvtColor writing
+        // straight into it took 48 ms per picture instead of about 1.
+        v.rgba.create(frame->height(), frame->width(), CV_8UC4);
+        const cv::Mat bgr(frame->height(), frame->width(), CV_8UC3, const_cast<uint8_t*>(frame->data()), frame->stride());
+        cv::cvtColor(bgr, v.rgba, cv::COLOR_BGR2RGBA);
         D3D11_MAPPED_SUBRESOURCE map;
         check(d.ctx->Map(v.tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &map), "Map");
-        const cv::Mat bgr(frame->height(), frame->width(), CV_8UC3, const_cast<uint8_t*>(frame->data()), frame->stride());
-        cv::Mat rgba(frame->height(), frame->width(), CV_8UC4, map.pData, map.RowPitch);
-        cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
+        for (int y = 0; y < v.rgba.rows; ++y)
+            std::memcpy(static_cast<uint8_t*>(map.pData) + static_cast<size_t>(y) * map.RowPitch, v.rgba.ptr(y), v.rgba.cols * 4u);
         d.ctx->Unmap(v.tex, 0);
         v.shown = frame;
     }

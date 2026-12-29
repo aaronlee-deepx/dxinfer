@@ -117,7 +117,7 @@ comes from that one clip.
 ## Measured (Core Ultra 7 356H, M1 on PCIe Gen3 x4, SDK 2.5.0)
 | | |
 |---|---|
-| 5 videos and a camera, 9 prompts | 169 fps in total, every video at its own speed, about 25 ms from picture to result, 4 to 5 CPU threads |
+| 5 videos and a camera, 9 prompts | 169 fps in total, every video at its own speed, about 25 ms from picture to result, about 4 CPU threads; the window draws at 60 fps |
 | Camera 1280x720 at 30 fps, 10 prompts | 30 fps, nothing dropped, about 18 ms from picture to result (camera and screen delay not included) |
 | Video file as fast as possible | about 180 fps |
 

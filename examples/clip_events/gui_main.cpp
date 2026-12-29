@@ -405,7 +405,8 @@ private:
             ImGui::Text("Total %.0f inferences per second     Average latency %.0f ms     Videos running %d", enc->inference.per_second(),
                         enc->latency.mean(), static_cast<int>(running));
         else ImGui::TextDisabled("Stopped");
-        if (enc && running > 0) ImGui::SetItemTooltip("Latency: from the picture arriving to its result. Inference alone: %.0f ms", enc->inference.mean());
+        if (enc && running > 0) ImGui::SetItemTooltip("Latency: from the picture arriving to its result. Inference alone: %.0f ms.\nThe window is drawn %.0f times per second.",
+                                                         enc->inference.mean(), static_cast<double>(ImGui::GetIO().Framerate));
     }
 
     /// One video in its coloured frame, with its number, name and frame rate on top.
