@@ -34,6 +34,7 @@ The script checks this when it is given a prompt bank made for the image encoder
 .\build\bin\Release\clip_events.exe
 ```
 Add a camera or "Video files..." (several at once is fine), type a prompt and press Enter. Files play in a loop.
+The file dialog opens in the folder the app was started from, then in the folder you used last.
 
 - **Videos**: the frame colour and number stay with a video while it is open. Its own frame rate is at the top right.
 - **Numbered squares** on a prompt: one per video, filled while the prompt matches there. The dots on the line are the scores,

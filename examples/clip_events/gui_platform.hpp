@@ -9,6 +9,7 @@ namespace clipev {
 /// Names of the connected cameras, in the order of OpenCV's camera indices (Media Foundation).
 std::vector<std::string> list_cameras();
 /// Standard "open file" dialog, one or more files; empty when cancelled. `owner` is an HWND.
+/// Opens in the folder the program was started from, later in the folder used last.
 std::vector<std::string> pick_video_files(void* owner);
 /// Folder of the running program, without a trailing separator.
 std::string program_dir();

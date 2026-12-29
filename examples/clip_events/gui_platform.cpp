@@ -2,13 +2,12 @@
 
 #include <windows.h>
 // after windows.h
-#include <commdlg.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 
 #include <ctime>
-#include <cwchar>
 
 namespace clipev {
 
@@ -64,21 +63,47 @@ std::vector<std::string> list_cameras()
 
 std::vector<std::string> pick_video_files(void* owner)
 {
-    std::vector<wchar_t> file(32768, L'\0');
-    OPENFILENAMEW o = {};
-    o.lStructSize = sizeof(o);
-    o.hwndOwner = static_cast<HWND>(owner);
-    o.lpstrFilter = L"Video files\0*.mp4;*.mov;*.avi;*.mkv;*.webm;*.m4v;*.wmv\0All files\0*.*\0";
-    o.lpstrFile = file.data();
-    o.nMaxFile = static_cast<DWORD>(file.size());
-    o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    // the first time: the folder the program was started from; later in the same run: the folder used last
+    static std::wstring folder = [] {
+        std::vector<wchar_t> w(32768);
+        const DWORD n = GetCurrentDirectoryW(static_cast<DWORD>(w.size()), w.data());
+        return std::wstring(w.data(), n < w.size() ? n : 0);
+    }();
     std::vector<std::string> out;
-    if (!GetOpenFileNameW(&o)) return out;
-    // one file: its path. Several: folder \0 name \0 name \0 \0
-    const wchar_t* p = file.data();
-    const std::string first = narrow(p);
-    for (p += std::wcslen(p) + 1; *p; p += std::wcslen(p) + 1) out.push_back(first + "\\" + narrow(p));
-    if (out.empty()) out.push_back(first);
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog* dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
+        const COMDLG_FILTERSPEC types[] = {{L"Video files", L"*.mp4;*.mov;*.avi;*.mkv;*.webm;*.m4v;*.wmv"}, {L"All files", L"*.*"}};
+        dlg->SetFileTypes(2, types);
+        FILEOPENDIALOGOPTIONS opt = 0;
+        dlg->GetOptions(&opt);
+        dlg->SetOptions(opt | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
+        IShellItem* dir = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, IID_PPV_ARGS(&dir)))) {
+            dlg->SetFolder(dir);  // unlike SetDefaultFolder, also when Windows remembers another one
+            dir->Release();
+        }
+        IShellItemArray* items = nullptr;
+        if (SUCCEEDED(dlg->Show(static_cast<HWND>(owner))) && SUCCEEDED(dlg->GetResults(&items))) {
+            DWORD n = 0;
+            items->GetCount(&n);
+            for (DWORD i = 0; i < n; ++i) {
+                IShellItem* item = nullptr;
+                wchar_t* path = nullptr;
+                if (FAILED(items->GetItemAt(i, &item))) continue;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    out.push_back(narrow(path));
+                    const std::wstring p = path;
+                    folder = p.substr(0, p.find_last_of(L'\\') + 1);
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+            items->Release();
+        }
+        dlg->Release();
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
     return out;
 }
 

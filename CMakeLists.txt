@@ -182,7 +182,7 @@ if(DXINFER_BUILD_CLIP_EVENTS)
       target_compile_definitions(clip_events PRIVATE UNICODE _UNICODE)
       target_link_options(clip_events PRIVATE /ENTRY:mainCRTStartup)  # main() without a console window
       target_link_libraries(clip_events PRIVATE clip_events_engine clip_events_imgui
-                            mf mfplat mfuuid ole32 comdlg32 shell32)
+                            mf mfplat mfuuid ole32 shell32)
     endif()
   else()
     message(STATUS "clip_events skipped: OpenCV or ONNX Runtime not found (-DDXINFER_ONNXRUNTIME_DIR=...)")

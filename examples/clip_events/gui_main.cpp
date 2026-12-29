@@ -749,6 +749,7 @@ int main(int, char**)
         GuiWindow win("CLIP events", 1680, 940);
         ImGui::StyleColorsDark();
         ImGuiStyle& st = ImGui::GetStyle();
+        st.Colors[ImGuiCol_PopupBg].w = 1.f;  // menus open over text
         st.ScaleAllSizes(win.scale());
         st.FrameRounding = 5.f * win.scale();
         st.FramePadding = ImVec2(8.f * win.scale(), 5.f * win.scale());
