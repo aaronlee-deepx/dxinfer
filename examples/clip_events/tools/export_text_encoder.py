@@ -60,6 +60,12 @@ def main() -> int:
         onnx.save(m, str(args.out))
     onnx.checker.check_model(str(args.out))
 
+    # the C++ tokenizer derives its whole vocabulary from the merge list
+    ranks = tokenizer.bpe_ranks
+    merges = args.out.parent / "clip-bpe-merges.txt"
+    merges.write_text("#version: 0.2\n" + "".join(" ".join(p) + "\n" for p in sorted(ranks, key=ranks.get)),
+                      encoding="utf-8", newline="\n")
+
     # ONNX vs PyTorch, with batch sizes other than the traced one
     sess = ort.InferenceSession(str(args.out), providers=["CPUExecutionProvider"])
     prompts = ["a photo", "a dog", "a person wearing a red jacket, standing next to a bicycle!",
@@ -83,6 +89,7 @@ def main() -> int:
         if cos.min() < 0.999:
             raise SystemExit("FAILED: the bank was made from another checkpoint")
 
+    print(f"wrote {merges}")
     print(f"wrote {args.out}  {args.out.stat().st_size / 1e6:.0f} MB, opset {OPSET}, IR {m.ir_version}")
     return 0
 
