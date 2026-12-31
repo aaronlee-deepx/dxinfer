@@ -50,8 +50,15 @@ function Get-Archive([string]$Url, [string]$Sha256, [string]$Member, [string]$In
     $tmp = "$Into.tmp"
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
     New-Item -ItemType Directory $tmp | Out-Null
-    & "$env:SystemRoot\System32\tar.exe" -xf $file -C $tmp   # also unpacks OpenCV's self-extracting .exe, without running it
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "cannot unpack $file" }
+    # Windows 11's tar also unpacks OpenCV's self-extracting .exe, without running it. Older ones cannot: then 7-Zip.
+    & "$env:SystemRoot\System32\tar.exe" -xf $file -C $tmp
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $tmp $Member))) {
+        $7z = Get-Command 7z -ErrorAction SilentlyContinue
+        if (-not $7z) { Stop-Setup "cannot unpack $file. Install 7-Zip (7z must be on the PATH) and try again" }
+        Remove-Item $tmp -Recurse -Force
+        & $7z.Source x -y -bd -bso0 "-o$tmp" $file
+        if ($LASTEXITCODE -ne 0) { Stop-Setup "cannot unpack $file" }
+    }
     Move-Item (Join-Path $tmp $Member) $Into
     Remove-Item $tmp -Recurse -Force
 }
