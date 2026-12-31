@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # =============================================================================
 # setup.sh - the one build entry point of dxinfer: the library, the demos, the examples
-# (examples/*, the OpenCV ones when OpenCV is installed) and the host unit tests.
+# and apps (examples/*, apps/*; the OpenCV ones when OpenCV is installed) and the host unit tests.
 #
 #   1/6 toolchain   cmake, c++, make
 #   2/6 dx_rt       >= 3.5 (dxrt_cxx_api.h)
 #   3/6 build       -> build/   (needs no network and no NPU)
 #   4/6 host tests  ctest (no NPU needed)
 #   5/6 sanity      dx-runtime sanity check, only when dxinfer sits inside dx-all-suite
-#   6/6 assets      only with --assets: runs every examples/*/get_assets.sh (models, media)
+#   6/6 assets      only with --assets: runs every get_assets.sh in examples/ and apps/ (models, media)
 #
 # Options
 #   --clean    delete build/ first (only if it is a CMake build folder), then build everything again
-#   --assets   also download each example's models and media (examples/*/get_assets.sh)
+#   --assets   also download the models and media of examples/* and apps/* (their get_assets.sh)
 #   --videos   with --assets: also the sample videos (~1.2 GB, multi_net_stream)
 #   -h, --help
 # Environment
@@ -112,7 +112,7 @@ echo "[setup] 6/6 example assets"
 if [ "$ASSETS" -eq 0 ]; then
     echo "        skipped: add --assets, or run each example's get_assets.sh"
 else
-    for s in "$SCRIPT_DIR"/examples/*/get_assets.sh; do
+    for s in "$SCRIPT_DIR"/examples/*/get_assets.sh "$SCRIPT_DIR"/apps/*/get_assets.sh; do
         [ -x "$s" ] || continue
         if [ "$VIDEOS" -eq 1 ]; then "$s" --videos; else "$s"; fi
     done
@@ -120,7 +120,7 @@ fi
 
 echo "[setup] done: $BUILD_DIR"
 echo "        demos    : ./run.sh"
-for d in "$SCRIPT_DIR"/examples/*/run.sh; do
+for d in "$SCRIPT_DIR"/examples/*/run.sh "$SCRIPT_DIR"/apps/*/run.sh; do
     [ -x "$d" ] && echo "        example  : ${d#"$SCRIPT_DIR"/}"
 done
 if [ "$SANITY_FAILED" -eq 1 ]; then

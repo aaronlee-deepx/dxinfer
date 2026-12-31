@@ -1,9 +1,9 @@
-// Host tests for the yolov8 decoders (examples/common/models/yolov8_decode.*),
+// Host tests for the yolov8 decoders (pipeline/models/yolov8_decode.*),
 // ported from dx_app's yolov8_ppu / yolov8pose / yolov8seg post-processing.
 // Synthetic tensors only: no NPU, no OpenCV.
 #include "test_common.hpp"
 
-#include "models/yolov8_decode.hpp"
+#include "pipeline/models/yolov8_decode.hpp"
 
 #include <algorithm>
 #include <cmath>
