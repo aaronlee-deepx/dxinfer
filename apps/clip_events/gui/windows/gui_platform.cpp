@@ -1,4 +1,4 @@
-#include "gui_platform.hpp"
+#include "gui/gui_platform.hpp"
 
 #include <windows.h>
 // after windows.h

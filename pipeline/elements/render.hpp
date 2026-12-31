@@ -9,7 +9,7 @@
 // The packet leaves with the drawn frame and a View meta naming the window.
 #pragma once
 
-#include "models/model_api.hpp"
+#include "pipeline/models/model_api.hpp"
 #include "pipeline/element.hpp"
 #include "pipeline/rate_meter.hpp"
 

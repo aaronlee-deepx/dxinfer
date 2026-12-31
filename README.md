@@ -11,11 +11,23 @@ A small library for running several `.dxnn` networks on a DEEPX NPU at the same 
 
 The library does no pre- or post-processing. It feeds the bytes you give it and returns the raw output tensors.
 
+## What is where
+| Folder | Contents | Windows | Linux |
+|---|---|---|---|
+| `include/`, `src/` | the dxinfer library | yes | yes |
+| `pipeline/` | dxpipe: framework for programs that stream video | yes | yes |
+| `examples/` | small demos of the library: `demo_blocking`, `demo_callback`, `multi_model` | builds, only `demo_*` run on a device | yes |
+| `apps/multi_net_stream/` | three networks on one live video | builds, not yet run on a device | yes |
+| `apps/clip_events/` | find events in up to six videos by describing them | **yes** | only without the window (`clip_events_cli`): builds, not yet run |
+| `tests/` | tests that need no NPU | yes | yes |
+
+Code for one system only goes into a folder named after it, such as `apps/clip_events/gui/windows/`; everything else is shared.
+
 ## Quick start
 ```bash
 ./setup.sh                 # build everything: library, demos, examples, host unit tests (no NPU needed)
 ./setup.sh --clean         # the same from scratch (deletes build/ first)
-./setup.sh --assets        # + each example's models and media (examples/*/get_assets.sh)
+./setup.sh --assets        # + the models and media of examples and apps (their get_assets.sh)
 ./run.sh                   # callback demo, network "det" = yolo11-n_640x640.dxnn, --stats -l 300
 ./run.sh blocking --exec sync --stats -l 200
 ./run.sh callback /path/a.dxnn -n cls=/path/b.dxnn --stats -l 500     # two networks at once
@@ -31,13 +43,13 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 
 | Script | Job |
 |---|---|
-| `setup.sh` | **Build** (the only build entry point): toolchain and dx_rt checks, CMake build of everything, host tests, the dx-runtime sanity check when inside dx-all-suite. `--clean` rebuilds from scratch; `--assets` (and `--videos`) then runs every example's `get_assets.sh`. |
-| `examples/<name>/get_assets.sh` | **Data** for that example: downloads only its missing models and media, never builds. When the server can't be reached it prints the links and folders instead. |
-| `run.sh`, `examples/<name>/run.sh` | **Run** only. If the app or a model is missing, they say which script to run (or the download link). |
+| `setup.sh` | **Build** (the only build entry point): toolchain and dx_rt checks, CMake build of everything, host tests, the dx-runtime sanity check when inside dx-all-suite. `--clean` rebuilds from scratch; `--assets` (and `--videos`) then runs every `get_assets.sh`. |
+| `get_assets.sh` in an example or app | **Data** for it: downloads only its missing models and media, never builds. When the server can't be reached it prints the links and folders instead. |
+| `run.sh`, also in examples and apps | **Run** only. If the app or a model is missing, they say which script to run (or the download link). |
 
 ```bash
 ./setup.sh                                  # build (once, or --clean)
-cd examples/multi_net_stream && ./get_assets.sh && ./run.sh --source videos/dance-solo.mov
+cd apps/multi_net_stream && ./get_assets.sh && ./run.sh --source videos/dance-solo.mov
 ```
 
 ## Automatic builds and new SDK versions
@@ -199,7 +211,7 @@ Percentiles come from log-scale buckets with about 4% resolution. Count, mean, s
 ## Files
 | File | Role |
 |---|---|
-| `examples/clip_events/` | Windows app: text prompts matched against live video, with the CLIP image encoder on the NPU and the text encoder on the host; see its README |
+| `apps/clip_events/` | Text prompts matched against live video, with the CLIP image encoder on the NPU and the text encoder on the host; see its README |
 | `examples/multi_model/` | Two-network test app (yolo26-n detection + resnet18 classification) on `CallbackInference`: preprocesses all images first, feeds both networks at once, saves overlays. `get_assets.sh` downloads its models and test images; see its README |
 | `docs/auto-ort.html` | One-slide summary of auto ORT for RD: the 3 model cases after compile and what auto mode decides for each |
 | `docs/features.html` | Feature workflows for reviewers: auto ORT from the `.dxnn` task graph, multiple networks, automatic FIFO; evidence and open items |
@@ -215,12 +227,14 @@ Percentiles come from log-scale buckets with about 4% resolution. Count, mean, s
 | `src/inference_base.cpp`, `blocking_inference.cpp`, `callback_inference.cpp`, `stats.cpp` | Implementations |
 | `examples/demo_blocking.cpp`, `demo_callback.cpp`, `demo_common.hpp` | Demos that feed zero-filled input to 1..N networks and check FIFO order and `user_arg` |
 | `tests/*.cpp` | Host unit tests (`ctest`) |
-| `CMakeLists.txt`, `setup.sh`, `setup.ps1` (Windows), `run.sh`, `session.log` | Build (all targets), run the demos, and the real build/verification output |
-| `examples/common/` | dxpipe pipeline framework, elements, model plug-ins, and `download.sh` (helpers shared by the examples' `get_assets.sh`) |
-| `examples/<name>/get_assets.sh`, `run.sh` | Per example: fetch its models and media, and run it |
+| `CMakeLists.txt` (one per folder), `setup.sh`, `setup.ps1` (Windows), `run.sh` | Build (all targets), run the demos |
+| `docs/logs/` | Real build / verification output from the development of the library |
+| `apps/multi_net_stream/` | Three networks on one live video, on dxpipe; see its README |
+| `pipeline/` | dxpipe: the pipeline framework, `elements/` (video source, inference, display ...) and `models/` (model plug-ins) |
+| `scripts/download.sh` | Helpers shared by every `get_assets.sh` |
 
 ## Verification
-**Done on the build host (no DX-M1), recorded in `session.log`:**
+**Done on the build host (no DX-M1), recorded in `docs/logs/session.log`:**
 - The unit tests were compiled first, before the headers existed, and failed (RED). They then passed: 27 test cases in 5 suites, including `copy_out` and the low-buffer warning (addendum).
 - `setup.sh` exits 0 (dx_rt v3.5.0).
 - A forced rebuild shows 0 warnings, and a strict `-Wpedantic -Wshadow -Wnon-virtual-dtor` pass is clean.

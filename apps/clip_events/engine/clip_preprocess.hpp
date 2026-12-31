@@ -4,7 +4,7 @@
 // edges stay visible, and the matching rule was tuned that way (README, "How a match is decided").
 #pragma once
 
-#include "models/model_api.hpp"
+#include "pipeline/models/model_api.hpp"
 
 #include <string>
 

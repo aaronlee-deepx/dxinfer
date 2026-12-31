@@ -17,8 +17,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-# shellcheck source=../common/download.sh
-source "$SCRIPT_DIR/../common/download.sh"
+# shellcheck source=../../scripts/download.sh
+source "$SCRIPT_DIR/../../scripts/download.sh"
 MODELS=(yolo26-n_640x640.dxnn resnet18_224x224.dxnn)
 COUNT=25
 LIST_ONLY=0

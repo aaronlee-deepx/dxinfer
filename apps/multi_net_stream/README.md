@@ -8,7 +8,7 @@ Every frame from a camera, a video file or an RTSP stream goes through three net
 | `pose` | `yolov8-s-pose_640x640` | pose estimation (17 keypoints) | `output0 [1,56,8400]` |
 | `seg`  | `yolov8-n-seg_640x640`  | instance segmentation | `output0 [1,116,8400]` + `output1 [1,32,160,160]` |
 
-The example is built on **dxpipe**, a small GStreamer-like pipeline framework in [`../common`](../common). It is meant as the base for future dxinfer examples.
+The example is built on **dxpipe**, a small GStreamer-like pipeline framework in [`pipeline/`](../../pipeline). It is meant as the base for future dxinfer examples.
 
 ## Quick start
 
@@ -185,18 +185,18 @@ OpenGL windows use less CPU per image in an isolated benchmark (6.1 vs 13.6 ms f
 
 V4L2 is a thin layer over the driver, and it avoids OpenCV's GStreamer warnings (`Cannot query video position`, `unhandled property`). The other values force a single backend, with no fallback, so you can compare them on your camera. The `source:` line at startup names the backend that actually opened. `multi_net_stream --help` gives the full text.
 
-## The dxpipe framework (`../common`)
+## The dxpipe framework (`pipeline/`)
 
 ```
-common/pipeline/   no OpenCV, no dx-runtime — host unit-tested
+pipeline/          no OpenCV, no dx-runtime — host unit-tested
   packet.hpp       Packet: frame + input tensors + typed metadata + seq/pts/capture time + EOS
   frame.hpp        Frame (pooled pixels), Tensor (pooled network input + Letterbox)
   queue.hpp        BoundedQueue: Block | DropOldest | DropNewest, stats
   element.hpp      Element (N workers, ordered output), SourceElement, InputSpecProvider
   pipeline.hpp     Pipeline: make / link / start / wait_for / request_stop / stop / print_stats
-common/elements/   OpenCV + dxinfer: VideoSource, PreprocessElement, InferElement,
+pipeline/elements/ OpenCV + dxinfer: VideoSource, PreprocessElement, InferElement,
                    PostprocessElement, RenderElement, DisplaySink
-common/models/     model plug-ins in the shape of dx_app's IFactory
+pipeline/models/   model plug-ins in the shape of dx_app's IFactory
                    (createPreprocessor / createPostprocessor / createVisualizer / getModelName / getTaskType)
 ```
 

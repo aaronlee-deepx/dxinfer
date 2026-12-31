@@ -17,7 +17,7 @@ has a frame in its own colour, and a prompt shows the colour of every video it i
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\setup.ps1
    ```
-3. Put three files into `examples\clip_events\models\`. They are not in git, and `setup.ps1` does not fetch them:
+3. Put three files into `apps\clip_events\models\`. They are not in git, and `setup.ps1` does not fetch them:
 
    | File | Size | What it is | Where to get it |
    |---|---|---|---|
@@ -42,14 +42,14 @@ The file dialog opens in the folder the app was started from, then in the folder
 - **Bottom line**: inferences per second of all videos together, and the average time from a picture arriving to its result.
 - **Threshold**: one level for all prompts and videos. Lower finds more, with more false alarms.
 - **...** on a prompt: an optional *opposite*. **x** removes the prompt.
-- **Event log**: every match with its start and length. Also appended to `examples\clip_events\data\events.csv`.
+- **Event log**: every match with its start and length. Also appended to `apps\clip_events\data\events.csv`.
 - Prompts, threshold and videos are remembered in `data\settings.json`. **Start all** opens them again.
 
 ### Demo set
-Double-click `examples\clip_events\demo.bat`, or run it in a terminal (`demo.bat -Reset`). It starts `demo.ps1`.
+Double-click `apps\clip_events\demo.bat`, or run it in a terminal (`demo.bat -Reset`). It starts `demo.ps1`.
 
 Five of the DEEPX sample videos, the first camera, and seven prompts for them. The videos are looked for in
-`examples\clip_events\assets\` (374 MB, not in git: two files are over GitHub's 100 MB limit), then in
+`apps\clip_events\assets\` (374 MB, not in git: two files are over GitHub's 100 MB limit), then in
 `$HOME\dx_assets\videos`; `-Videos DIR` names another folder. `-Reset` restores the set. It has its own settings in `demo-data\`.
 
 | Video | Prompts that match |
@@ -131,10 +131,11 @@ python tools/export_text_encoder.py --out models/clip-text_vit-b32_datacomp-s34b
 | File | Role |
 |---|---|
 | `core/` | tokenizer, matching rule, settings; no NPU, OpenCV or ONNX Runtime; tested by `tests/test_clip_events.cpp` |
-| `clip_preprocess.*` | frame to network input |
-| `engine.*` | one video: source, preprocessing, NPU and scoring as one dxpipe pipeline |
-| `image_encoder.*` | the network on the NPU, loaded once and shared by all videos |
-| `text_encoder.*` | ONNX Runtime text encoder and its background thread |
-| `gui_main.cpp`, `gui_window.*`, `gui_platform.*` | the window (Dear ImGui, Direct3D 11) |
-| `cli_main.cpp` | the engine without a window |
+| `engine/clip_preprocess.*` | frame to network input |
+| `engine/engine.*` | one video: source, preprocessing, NPU and scoring as one dxpipe pipeline |
+| `engine/image_encoder.*` | the network on the NPU, loaded once and shared by all videos |
+| `engine/text_encoder.*` | ONNX Runtime text encoder and its background thread |
+| `gui/gui_main.cpp` | what the window shows (Dear ImGui); no Windows code except a few start-up lines |
+| `gui/windows/` | window, Direct3D 11, file dialog, camera names. A Linux window would be a second folder beside it |
+| `cli/cli_main.cpp` | the engine without a window |
 | `demo.bat`, `demo.ps1` | start the demo set |

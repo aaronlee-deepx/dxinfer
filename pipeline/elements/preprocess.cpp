@@ -1,4 +1,4 @@
-#include "elements/preprocess.hpp"
+#include "pipeline/elements/preprocess.hpp"
 
 #include <opencv2/core.hpp>
 

@@ -1,4 +1,4 @@
-#include "elements/video_source.hpp"
+#include "pipeline/elements/video_source.hpp"
 
 #include <opencv2/imgproc.hpp>
 

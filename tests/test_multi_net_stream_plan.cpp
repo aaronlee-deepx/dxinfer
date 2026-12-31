@@ -1,8 +1,8 @@
-// Host tests for multi_net_stream's queue / in-flight plan (examples/multi_net_stream/link_plan.hpp):
+// Host tests for multi_net_stream's queue / in-flight plan (apps/multi_net_stream/link_plan.hpp):
 // files keep deep queues (every frame, throughput); live sources keep latency bounded.
 #include "test_common.hpp"
 
-#include "link_plan.hpp"
+#include "apps/multi_net_stream/link_plan.hpp"
 
 using namespace dxpipe;
 

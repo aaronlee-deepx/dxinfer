@@ -7,7 +7,7 @@
 // as soon as the last network has been fed with it.
 #pragma once
 
-#include "models/model_api.hpp"
+#include "pipeline/models/model_api.hpp"
 #include "pipeline/element.hpp"
 
 #include <dxinfer/buffer_pool.hpp>

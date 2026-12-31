@@ -5,16 +5,16 @@
 //   (capture)      (letterbox, +-> Infer[pose] -> Post[pose] -> Render[pose] -+-> Display
 //                   once)      +-> Infer[seg]  -> Post[seg]  -> Render[seg]  -+   (1 GUI thread)
 //
-// Built on the dxpipe framework (examples/common): every box is an element with its own
+// Built on the dxpipe framework (pipeline/): every box is an element with its own
 // thread(s), connected by bounded queues; frames and tensors are shared, never copied.
 // See README.md.
-#include "elements/display.hpp"
-#include "elements/infer.hpp"
-#include "elements/postprocess.hpp"
-#include "elements/preprocess.hpp"
-#include "elements/render.hpp"
-#include "elements/video_source.hpp"
-#include "models/yolov8_models.hpp"
+#include "pipeline/elements/display.hpp"
+#include "pipeline/elements/infer.hpp"
+#include "pipeline/elements/postprocess.hpp"
+#include "pipeline/elements/preprocess.hpp"
+#include "pipeline/elements/render.hpp"
+#include "pipeline/elements/video_source.hpp"
+#include "pipeline/models/yolov8_models.hpp"
 #include "pipeline/pipeline.hpp"
 #include "link_plan.hpp"
 

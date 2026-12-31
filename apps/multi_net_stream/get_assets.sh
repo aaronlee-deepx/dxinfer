@@ -18,8 +18,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-# shellcheck source=../common/download.sh
-source "$SCRIPT_DIR/../common/download.sh"
+# shellcheck source=../../scripts/download.sh
+source "$SCRIPT_DIR/../../scripts/download.sh"
 
 MODELS=(yolov8-n_640x640_ppu.dxnn yolov8-s-pose_640x640.dxnn yolov8-n-seg_640x640.dxnn)
 VIDEO_URL="$SDK_URL/res/video/sample_videos_v3.2.2.tar.gz"

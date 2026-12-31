@@ -3,12 +3,12 @@
 // DisplaySink (mode None) per-view counting, PostprocessElement plumbing.
 #include "test_common.hpp"
 
-#include "elements/display.hpp"
-#include "elements/postprocess.hpp"
-#include "elements/preprocess.hpp"
-#include "elements/render.hpp"
-#include "elements/video_source.hpp"
-#include "models/yolov8_models.hpp"
+#include "pipeline/elements/display.hpp"
+#include "pipeline/elements/postprocess.hpp"
+#include "pipeline/elements/preprocess.hpp"
+#include "pipeline/elements/render.hpp"
+#include "pipeline/elements/video_source.hpp"
+#include "pipeline/models/yolov8_models.hpp"
 #include "pipeline/pipeline.hpp"
 
 #include <opencv2/imgproc.hpp>

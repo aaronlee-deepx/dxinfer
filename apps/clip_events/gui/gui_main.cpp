@@ -6,12 +6,12 @@
 // Threads: this one draws. Every stream has its own pipeline (Engine) and scorer; all feed one ImageEncoder.
 // TextService encodes prompts on its own thread; opening and closing a source runs in a std::async task.
 #include "core/settings.hpp"
-#include "engine.hpp"
-#include "gui_platform.hpp"
-#include "gui_window.hpp"
-#include "image_encoder.hpp"
-#include "paths.hpp"
-#include "text_encoder.hpp"
+#include "engine/engine.hpp"
+#include "gui/gui_platform.hpp"
+#include "gui/gui_window.hpp"
+#include "engine/image_encoder.hpp"
+#include "engine/paths.hpp"
+#include "engine/text_encoder.hpp"
 
 #include <imgui.h>
 

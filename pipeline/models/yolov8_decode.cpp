@@ -1,4 +1,4 @@
-#include "models/yolov8_decode.hpp"
+#include "pipeline/models/yolov8_decode.hpp"
 
 #include <algorithm>
 #include <cmath>

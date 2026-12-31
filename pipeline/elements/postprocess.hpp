@@ -4,7 +4,7 @@
 // `workers` threads decode in parallel; frames leave in input order.
 #pragma once
 
-#include "models/model_api.hpp"
+#include "pipeline/models/model_api.hpp"
 #include "pipeline/element.hpp"
 
 #include <memory>

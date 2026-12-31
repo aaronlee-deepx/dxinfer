@@ -1,4 +1,4 @@
-#include "elements/infer.hpp"
+#include "pipeline/elements/infer.hpp"
 
 #include <chrono>
 #include <cstdio>

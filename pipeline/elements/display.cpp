@@ -1,6 +1,6 @@
-#include "elements/display.hpp"
+#include "pipeline/elements/display.hpp"
 
-#include "elements/render.hpp"
+#include "pipeline/elements/render.hpp"
 
 #include <opencv2/highgui.hpp>
 

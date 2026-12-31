@@ -2,10 +2,10 @@
 //
 //   clip_events_cli --source a.mp4 --source 0 --loop --seconds 30 --prompt "a dog"      several streams at once
 //   clip_events_cli --source clip.mp4 --prompt "a dog" --prompt "people in a hallway" --opposite "an empty hallway"
-#include "engine.hpp"
-#include "image_encoder.hpp"
-#include "paths.hpp"
-#include "text_encoder.hpp"
+#include "engine/engine.hpp"
+#include "engine/image_encoder.hpp"
+#include "engine/paths.hpp"
+#include "engine/text_encoder.hpp"
 
 #include <opencv2/core.hpp>
 

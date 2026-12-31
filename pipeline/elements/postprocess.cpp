@@ -1,4 +1,4 @@
-#include "elements/postprocess.hpp"
+#include "pipeline/elements/postprocess.hpp"
 
 #include <stdexcept>
 

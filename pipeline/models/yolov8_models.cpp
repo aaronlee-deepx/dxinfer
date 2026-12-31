@@ -1,7 +1,7 @@
-#include "models/yolov8_models.hpp"
+#include "pipeline/models/yolov8_models.hpp"
 
-#include "models/coco.hpp"
-#include "models/yolov8_decode.hpp"
+#include "pipeline/models/coco.hpp"
+#include "pipeline/models/yolov8_decode.hpp"
 
 #include <dxrt/dxrt_cxx_api.h>
 

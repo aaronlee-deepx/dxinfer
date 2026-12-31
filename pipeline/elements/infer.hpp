@@ -14,7 +14,7 @@
 //   buffer_count x devices jobs in flight, dx-runtime picks cores (bound = NPU_ALL).
 #pragma once
 
-#include "models/model_api.hpp"
+#include "pipeline/models/model_api.hpp"
 #include "pipeline/element.hpp"
 #include "pipeline/sequencer.hpp"
 

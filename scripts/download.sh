@@ -1,5 +1,5 @@
-# Download helpers shared by the examples' get_assets.sh scripts. Source it, don't run it:
-#   source "$SCRIPT_DIR/../common/download.sh"
+# Download helpers shared by all get_assets.sh scripts. Source it, don't run it:
+#   source "$SCRIPT_DIR/../../scripts/download.sh"
 #
 # Rules every get_assets.sh follows with these helpers:
 #   - only fetch what is missing; never build anything

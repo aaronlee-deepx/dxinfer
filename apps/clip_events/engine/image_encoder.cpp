@@ -1,6 +1,6 @@
-#include "image_encoder.hpp"
+#include "engine/image_encoder.hpp"
 
-#include "models/model_api.hpp"
+#include "pipeline/models/model_api.hpp"
 
 #include <fstream>
 #include <stdexcept>

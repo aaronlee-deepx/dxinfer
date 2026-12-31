@@ -5,8 +5,8 @@
 //   yolov8-n-seg_640x640  score 0.3 / nms 0.45  (instance_segmentation)
 #pragma once
 
-#include "models/model_api.hpp"
-#include "models/types.hpp"
+#include "pipeline/models/model_api.hpp"
+#include "pipeline/models/types.hpp"
 
 #include <memory>
 #include <string>

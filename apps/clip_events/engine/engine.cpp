@@ -1,10 +1,10 @@
-#include "engine.hpp"
+#include "engine/engine.hpp"
 
-#include "clip_preprocess.hpp"
-#include "elements/preprocess.hpp"
-#include "elements/video_source.hpp"
-#include "image_encoder.hpp"
-#include "models/model_api.hpp"
+#include "engine/clip_preprocess.hpp"
+#include "pipeline/elements/preprocess.hpp"
+#include "pipeline/elements/video_source.hpp"
+#include "engine/image_encoder.hpp"
+#include "pipeline/models/model_api.hpp"
 #include "pipeline/pipeline.hpp"
 
 #include <atomic>

@@ -7,7 +7,7 @@
 // to the original frame. No OpenCV, no dx-runtime: unit-tested on the host.
 #pragma once
 
-#include "models/types.hpp"
+#include "pipeline/models/types.hpp"
 #include "pipeline/geometry.hpp"
 
 #include <array>

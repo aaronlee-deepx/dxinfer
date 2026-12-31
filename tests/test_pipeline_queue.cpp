@@ -1,4 +1,4 @@
-// Host tests for the pipeline core primitives (examples/common/pipeline):
+// Host tests for the pipeline core primitives (pipeline):
 // BoundedQueue policies, Sequencer, MetaList, Packet copy-on-write, pooled Frame, letterbox maths.
 #include "test_common.hpp"
 
