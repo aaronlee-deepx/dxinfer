@@ -40,6 +40,22 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 cd examples/multi_net_stream && ./get_assets.sh && ./run.sh --source videos/dance-solo.mov
 ```
 
+## Automatic builds and new SDK versions
+Every push is compiled on Windows and Linux by GitHub (`.github/workflows/build.yml`), and the tests that need no NPU run.
+A green result means the code compiles and those tests pass; speed and results on a device are not checked.
+
+| Build | SDK (dx_rt) version | When it fails |
+|---|---|---|
+| current | the one in `.github/sdk-version` | the run fails |
+| newest | DEEPX's latest public release | shown, but the run stays green |
+
+The SDK comes from DEEPX's public repository: the package on Linux, compiled from source on Windows. These are runtime
+versions: SDK 2.5.0 contains dx_rt 3.5.0.
+
+**To move to a new version:** change `.github/sdk-version` on a branch, merge it once both systems pass, then install that SDK
+and run your programs on a device. To only try a version: Actions > build > Run workflow, and type it in.
+On Windows, `.github\scripts\build-sdk.ps1` does the same on your own PC without installing anything.
+
 ## API in 30 lines
 ```cpp
 #include <dxinfer/dxinfer.hpp>

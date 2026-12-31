@@ -1,0 +1,113 @@
+# Compiles everything on Windows and Linux and runs the tests that need no NPU.
+#
+#   current SDK  the version in .github/sdk-version; must pass
+#   newest SDK   DEEPX's latest public dx_rt release; a failure is shown but does not fail the run
+#
+# To move to a new SDK: change .github/sdk-version on a branch and see whether this passes there.
+# To try any version: Actions > build > Run workflow. DEEPX files are never uploaded as artifacts.
+name: build
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'   # Mondays: a new SDK may be out although nothing was pushed
+  workflow_dispatch:
+    inputs:
+      sdk:
+        description: 'dx_rt version to build with, for example 3.5.1 (empty: current and newest)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: pick
+        env:
+          ASKED: ${{ inputs.sdk }}
+        run: |
+          set -euo pipefail
+          valid() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not an SDK version: '$1'"; exit 1; }; }
+          if [ -n "$ASKED" ]; then
+            valid "$ASKED"
+            m="{\"sdk\":\"$ASKED\",\"role\":\"asked\",\"required\":true}"
+          else
+            current="$(tr -d '[:space:]' < .github/sdk-version)"
+            valid "$current"
+            m="{\"sdk\":\"$current\",\"role\":\"current\",\"required\":true}"
+            newest="$(git ls-remote --tags --refs https://github.com/DEEPX-AI/dx_rt.git | sed -nE 's#.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' | sort -V | tail -1)"
+            valid "$newest"
+            [ "$newest" = "$current" ] || m="$m,{\"sdk\":\"$newest\",\"role\":\"newest\",\"required\":false}"
+          fi
+          echo "matrix={\"include\":[$m]}" | tee -a "$GITHUB_OUTPUT"
+
+  linux:
+    needs: versions
+    name: Linux, ${{ matrix.role }} SDK ${{ matrix.sdk }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: ${{ !matrix.required }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: OpenCV
+        run: sudo apt-get update -q && sudo apt-get install -yq libopencv-dev
+      - name: DEEPX SDK and ONNX Runtime
+        run: bash .github/scripts/get-sdk.sh "${{ matrix.sdk }}"
+      - name: Build and test
+        run: ./setup.sh
+      - name: Every program was built
+        run: ls build/multi_model_demo build/multi_net_stream build/clip_events_cli
+
+  windows:
+    needs: versions
+    name: Windows, ${{ matrix.role }} SDK ${{ matrix.sdk }}
+    runs-on: windows-2022   # has Visual Studio 2022
+    timeout-minutes: 60
+    continue-on-error: ${{ !matrix.required }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: DEEPX SDK (kept from an earlier run)
+        id: sdk
+        uses: actions/cache@v6
+        with:
+          path: sdk
+          key: dxrt-${{ matrix.sdk }}-win-x64-${{ hashFiles('.github/scripts/build-sdk.ps1') }}
+      - name: DEEPX SDK (compile the public source)
+        if: steps.sdk.outputs.cache-hit != 'true'
+        shell: powershell
+        run: .github\scripts\build-sdk.ps1 -Version ${{ matrix.sdk }} -Into "$env:GITHUB_WORKSPACE\sdk"
+      - name: Libraries (kept from an earlier run)
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps/imgui-*
+            deps/onnxruntime-*
+            deps/opencv-*/build
+          key: deps-win-x64-${{ hashFiles('setup.ps1') }}
+      - name: Build and test
+        shell: powershell
+        run: |
+          $env:DEEPX_SDK_DIR = "$env:GITHUB_WORKSPACE\sdk"
+          $env:PATH = "$env:DEEPX_SDK_DIR\bin;$env:PATH"
+          .\setup.ps1
+          exit $LASTEXITCODE
+      - name: Every program was built
+        shell: powershell
+        run: Get-Item build\bin\Release\clip_events.exe, build\bin\Release\clip_events_cli.exe, build\bin\Release\multi_net_stream.exe, build\bin\Release\multi_model_demo.exe -ErrorAction Stop
