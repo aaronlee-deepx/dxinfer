@@ -44,10 +44,13 @@ public:
         std::string name = "source";
         std::string uri;            ///< "0" (camera index), a file path, or rtsp://...
         bool pace_native = true;    ///< files: play at the file's fps; false = as fast as possible
+        bool loop = false;          ///< files: start again at the end, without EOS; pts keeps rising
         uint64_t max_frames = 0;    ///< stop after this many frames (0 = until the end)
         int reconnect = 3;          ///< network streams: reopen attempts after a read failure
         size_t pool_frames = 24;    ///< frames in the pool (decoded frames alive at once)
         std::string camera_api = "auto";  ///< auto | v4l2 | gstreamer | msmf | dshow | any
+        int camera_width = 0;       ///< size to ask a camera for (it may choose another one); 0 = its default
+        int camera_height = 0;
         int max_width = 1280;       ///< frames larger than max_width x max_height are scaled down
         int max_height = 720;       ///< (aspect kept); 0 = no limit on that side
     };
@@ -78,6 +81,7 @@ protected:
 private:
     bool open();
     bool read_into_pool(dxpipe::Packet& p);
+    bool rewind();
     void ensure_pool();  // sizes the pool from in_w_ x in_h_ and the size limit
 
     Config cfg_;
@@ -90,6 +94,8 @@ private:
     int in_w_ = 0, in_h_ = 0;  // decoded frame size
     std::string backend_;
     uint64_t seq_ = 0;
+    int64_t loop_base_ms_ = 0;    // pts of the current round's first frame
+    uint64_t round_start_ = 0;    // seq_ at the last rewind
     dxpipe::Clock::time_point t0_;
     std::unique_ptr<dxpipe::Pacer> pacer_;
     std::atomic<bool> interrupted_{false};

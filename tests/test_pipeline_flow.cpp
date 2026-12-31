@@ -209,7 +209,8 @@ static void live_source_drops_instead_of_blocking()
 {
     Pipeline pipe;
     auto& src = pipe.make<CountSource>("src", 0, 200);
-    auto& slow = pipe.make<Collect>("slow", 5000);
+    // much slower than the source even where the shortest sleep is ~16 ms (Windows timer)
+    auto& slow = pipe.make<Collect>("slow", 60000);
     pipe.link(src, slow, QueueOptions(2, DropPolicy::DropOldest));
     pipe.start();
     std::this_thread::sleep_for(milliseconds(300));

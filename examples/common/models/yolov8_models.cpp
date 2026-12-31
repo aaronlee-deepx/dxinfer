@@ -97,8 +97,8 @@ std::vector<RawTensor> raw_tensors(const dxinfer::Result& r)
 void LetterboxPreprocessor::run(const cv::Mat& bgr, const dxpipe::InputSpec& spec, uint8_t* dst,
                                 dxpipe::Letterbox* lb) const
 {
-    if (spec.channels != 3 || spec.dtype != "UINT8")
-        throw std::invalid_argument("LetterboxPreprocessor: needs a 3-channel UINT8 input, network wants " + spec.str());
+    if (spec.channels != 3 || spec.dtype != "UINT8" || spec.planar)
+        throw std::invalid_argument("LetterboxPreprocessor: needs a 3-channel UINT8 NHWC input, network wants " + spec.str());
     if (bgr.empty() || bgr.type() != CV_8UC3) throw std::invalid_argument("LetterboxPreprocessor: needs a BGR8 frame");
     *lb = dxpipe::letterbox_params(bgr.cols, bgr.rows, spec.width, spec.height);
     cv::Mat out(spec.height, spec.width, CV_8UC3, dst);

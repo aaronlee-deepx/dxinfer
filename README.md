@@ -21,6 +21,12 @@ The library does no pre- or post-processing. It feeds the bytes you give it and 
 ./run.sh callback /path/a.dxnn -n cls=/path/b.dxnn --stats -l 500     # two networks at once
 ```
 
+**Windows** (DEEPX SDK 2.5.0, Visual Studio 2022 or its Build Tools): `setup.ps1` does the same job and also fetches OpenCV,
+ONNX Runtime and Dear ImGui into `deps\`. Programs are in `build\bin\Release`.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
 ### Scripts: one job each
 
 | Script | Job |
@@ -33,6 +39,22 @@ The library does no pre- or post-processing. It feeds the bytes you give it and 
 ./setup.sh                                  # build (once, or --clean)
 cd examples/multi_net_stream && ./get_assets.sh && ./run.sh --source videos/dance-solo.mov
 ```
+
+## Automatic builds and new SDK versions
+Every push is compiled on Windows and Linux by GitHub (`.github/workflows/build.yml`), and the tests that need no NPU run.
+A green result means the code compiles and those tests pass; speed and results on a device are not checked.
+
+| Build | SDK (dx_rt) version | When it fails |
+|---|---|---|
+| current | the one in `.github/sdk-version` | the run fails |
+| newest | DEEPX's latest public release | shown, but the run stays green |
+
+The SDK comes from DEEPX's public repository: the package on Linux, compiled from source on Windows. These are runtime
+versions: SDK 2.5.0 contains dx_rt 3.5.0.
+
+**To move to a new version:** change `.github/sdk-version` on a branch, merge it once both systems pass, then install that SDK
+and run your programs on a device. To only try a version: Actions > build > Run workflow, and type it in.
+On Windows, `.github\scripts\build-sdk.ps1` does the same on your own PC without installing anything.
 
 ## API in 30 lines
 ```cpp
@@ -177,6 +199,7 @@ Percentiles come from log-scale buckets with about 4% resolution. Count, mean, s
 ## Files
 | File | Role |
 |---|---|
+| `examples/clip_events/` | Windows app: text prompts matched against live video, with the CLIP image encoder on the NPU and the text encoder on the host; see its README |
 | `examples/multi_model/` | Two-network test app (yolo26-n detection + resnet18 classification) on `CallbackInference`: preprocesses all images first, feeds both networks at once, saves overlays. `get_assets.sh` downloads its models and test images; see its README |
 | `docs/auto-ort.html` | One-slide summary of auto ORT for RD: the 3 model cases after compile and what auto mode decides for each |
 | `docs/features.html` | Feature workflows for reviewers: auto ORT from the `.dxnn` task graph, multiple networks, automatic FIFO; evidence and open items |
@@ -192,7 +215,7 @@ Percentiles come from log-scale buckets with about 4% resolution. Count, mean, s
 | `src/inference_base.cpp`, `blocking_inference.cpp`, `callback_inference.cpp`, `stats.cpp` | Implementations |
 | `examples/demo_blocking.cpp`, `demo_callback.cpp`, `demo_common.hpp` | Demos that feed zero-filled input to 1..N networks and check FIFO order and `user_arg` |
 | `tests/*.cpp` | Host unit tests (`ctest`) |
-| `CMakeLists.txt`, `setup.sh`, `run.sh`, `session.log` | Build (all targets), run the demos, and the real build/verification output |
+| `CMakeLists.txt`, `setup.sh`, `setup.ps1` (Windows), `run.sh`, `session.log` | Build (all targets), run the demos, and the real build/verification output |
 | `examples/common/` | dxpipe pipeline framework, elements, model plug-ins, and `download.sh` (helpers shared by the examples' `get_assets.sh`) |
 | `examples/<name>/get_assets.sh`, `run.sh` | Per example: fetch its models and media, and run it |
 

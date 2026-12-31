@@ -211,6 +211,21 @@ static void inputs_by_spec()
     CHECK(p.input(s640) == nullptr);
 }
 
+static void input_spec_from_model_shape()
+{
+    InputSpec s;
+    CHECK(input_spec_from_shape({1, 640, 480, 3}, "UINT8", &s));  // NHWC, as before
+    CHECK(s.height == 640 && s.width == 480 && s.channels == 3 && !s.planar);
+    CHECK(s.bytes() == 640u * 480u * 3u && s.str() == "480x640x3 UINT8");
+    CHECK(input_spec_from_shape({1, 3, 256, 224}, "FLOAT", &s));  // NCHW float32 (CLIP image encoder)
+    CHECK(s.height == 256 && s.width == 224 && s.channels == 3 && s.planar);
+    CHECK(s.bytes() == 256u * 224u * 3u * 4u && s.str() == "224x256x3 FLOAT NCHW");
+    CHECK((InputSpec{224, 256, 3, "FLOAT"}) != s);  // same size, other layout: must not share a tensor
+    CHECK(!input_spec_from_shape({1, 77, 512}, "FLOAT", &s));     // not an image
+    CHECK(!input_spec_from_shape({2, 3, 256, 256}, "FLOAT", &s)); // batch
+    CHECK(!input_spec_from_shape({1, 3072, 8, 8}, "FLOAT", &s));  // no channel axis
+}
+
 static void letterbox_maths()
 {
     const Letterbox lb = letterbox_params(1920, 1080, 640, 640);
@@ -237,6 +252,7 @@ int main()
     RUN(writable_frame_only_when_unique);
     RUN(pooled_frame_returns_block);
     RUN(inputs_by_spec);
+    RUN(input_spec_from_model_shape);
     RUN(letterbox_maths);
     return report("test_pipeline_queue");
 }

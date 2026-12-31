@@ -4,26 +4,35 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace dxpipe {
 
-/// What one network wants as input: H x W x C of `dtype` (interleaved, NHWC with N = 1).
+/// What one network wants as input: one H x W x C image of `dtype`, interleaved (NHWC) or planar
+/// (NCHW), N = 1.
 /// Elements that feed networks negotiate on this (see PreprocessElement / InputSpecProvider).
 struct InputSpec {
     int width = 0;
     int height = 0;
     int channels = 0;
-    std::string dtype;  ///< dx-runtime type name, e.g. "UINT8"
+    std::string dtype;    ///< dx-runtime type name: "UINT8", "FLOAT" ...
+    bool planar = false;  ///< true = NCHW (all of channel 0, then channel 1 ...)
 
-    size_t bytes() const;       ///< UINT8 / INT8 only (the formats preprocessing produces)
-    std::string str() const;    ///< "640x640x3 UINT8"
+    size_t bytes() const;       ///< 0 for an empty spec or an unknown dtype
+    std::string str() const;    ///< "640x640x3 UINT8", "256x256x3 FLOAT NCHW"
     bool operator==(const InputSpec& o) const
     {
-        return width == o.width && height == o.height && channels == o.channels && dtype == o.dtype;
+        return width == o.width && height == o.height && channels == o.channels && dtype == o.dtype &&
+               planar == o.planar;
     }
     bool operator!=(const InputSpec& o) const { return !(*this == o); }
 };
+
+/// Spec of a model input tensor. The channel axis is the one of size 1, 3 or 4 (last axis first, so
+/// NHWC wins when both fit). False if `shape` is not one image: [1,H,W,C] or [1,C,H,W].
+bool input_spec_from_shape(const std::vector<int64_t>& shape, const std::string& dtype, InputSpec* out);
 
 /// Aspect-preserving resize into the network input, centred, remainder padding bottom/right.
 struct Letterbox {

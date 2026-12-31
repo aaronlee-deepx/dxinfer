@@ -59,7 +59,7 @@ static void multi_producer_stress()
 {
     ReorderBuffer<uint64_t> rb;
     const uint64_t kItems = 20000;
-    const int kProducers = 4;
+    static constexpr int kProducers = 4;
     std::atomic<int> errors{0};
 
     std::thread consumer([&] {

@@ -40,6 +40,8 @@ public:
     // ---- frame -------------------------------------------------------------
     const Frame* frame() const noexcept { return frame_.get(); }
     void set_frame(std::shared_ptr<Frame> f) noexcept { frame_ = std::move(f); }
+    /// Shared read-only handle, for a sink that keeps showing the frame after the packet is gone.
+    std::shared_ptr<const Frame> frame_shared() const noexcept { return frame_; }
     void clear_frame() noexcept { frame_.reset(); }
 
     /// The frame for in-place writing, or nullptr while anyone else still holds it.

@@ -5,15 +5,45 @@
 
 namespace dxpipe {
 
+namespace {
+
+size_t dtype_size(const std::string& t)
+{
+    if (t == "UINT8" || t == "INT8") return 1;
+    if (t == "UINT16" || t == "INT16") return 2;
+    if (t == "FLOAT" || t == "INT32" || t == "UINT32") return 4;
+    if (t == "INT64" || t == "UINT64") return 8;
+    return 0;
+}
+
+bool is_channels(int64_t n) { return n == 1 || n == 3 || n == 4; }
+
+}  // namespace
+
 size_t InputSpec::bytes() const
 {
     if (width <= 0 || height <= 0 || channels <= 0) return 0;
-    return static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(channels);
+    return static_cast<size_t>(width) * static_cast<size_t>(height) * static_cast<size_t>(channels) *
+           dtype_size(dtype);
 }
 
 std::string InputSpec::str() const
 {
-    return std::to_string(width) + "x" + std::to_string(height) + "x" + std::to_string(channels) + " " + dtype;
+    return std::to_string(width) + "x" + std::to_string(height) + "x" + std::to_string(channels) + " " + dtype +
+           (planar ? " NCHW" : "");
+}
+
+bool input_spec_from_shape(const std::vector<int64_t>& shape, const std::string& dtype, InputSpec* out)
+{
+    if (shape.size() != 4 || shape[0] != 1) return false;
+    const bool nhwc = is_channels(shape[3]);
+    if (!nhwc && !is_channels(shape[1])) return false;
+    out->channels = static_cast<int>(nhwc ? shape[3] : shape[1]);
+    out->height = static_cast<int>(nhwc ? shape[1] : shape[2]);
+    out->width = static_cast<int>(nhwc ? shape[2] : shape[3]);
+    out->dtype = dtype;
+    out->planar = !nhwc;
+    return true;
 }
 
 Letterbox letterbox_params(int orig_w, int orig_h, int in_w, int in_h)

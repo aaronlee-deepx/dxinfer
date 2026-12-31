@@ -46,19 +46,15 @@ void InferElement::on_start()
     ic.extra_result_buffers = cfg_.extra_result_buffers;
     inf_.reset(new dxinfer::CallbackInference({dxinfer::NetworkSpec(cfg_.name, cfg_.model, o)}, ic));
 
-    // auto-detect the input: one [1, H, W, C] tensor
+    // auto-detect the input: one [1,H,W,C] or [1,C,H,W] tensor
     const auto& ins = inf_->input_tensors(cfg_.name);
     if (ins.size() != 1) throw std::runtime_error("only single-input models are supported, model has " + std::to_string(ins.size()));
     const auto& t = ins[0];
-    if (t.shape.size() != 4 || t.shape[0] != 1) {
+    if (!dxpipe::input_spec_from_shape(t.shape, t.dtype_name, &spec_)) {
         std::string s;
         for (int64_t d : t.shape) s += (s.empty() ? "" : ",") + std::to_string(d);
-        throw std::runtime_error("expected an NHWC [1,H,W,C] input, model input '" + t.name + "' is [" + s + "]");
+        throw std::runtime_error("expected one image, [1,H,W,C] or [1,C,H,W]; model input '" + t.name + "' is [" + s + "]");
     }
-    spec_.height = static_cast<int>(t.shape[1]);
-    spec_.width = static_cast<int>(t.shape[2]);
-    spec_.channels = static_cast<int>(t.shape[3]);
-    spec_.dtype = t.dtype_name;
     if (spec_.bytes() != inf_->input_size(cfg_.name))
         throw std::runtime_error("input " + spec_.str() + " is " + std::to_string(spec_.bytes()) + " bytes, model expects " +
                                  std::to_string(inf_->input_size(cfg_.name)));

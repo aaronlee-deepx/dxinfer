@@ -61,6 +61,10 @@ bool VideoSource::open()
         const int index = std::stoi(cfg_.uri);
         for (int api : camera_apis(cfg_.camera_api))
             if (cap_.open(index, api)) break;
+        if (cap_.isOpened() && cfg_.camera_width > 0 && cfg_.camera_height > 0) {
+            cap_.set(cv::CAP_PROP_FRAME_WIDTH, cfg_.camera_width);
+            cap_.set(cv::CAP_PROP_FRAME_HEIGHT, cfg_.camera_height);
+        }
         break;
     }
     case Kind::Network:
@@ -159,6 +163,15 @@ bool VideoSource::read_into_pool(dxpipe::Packet& p)
     return true;
 }
 
+/// Back to the first frame of a file. False when the last round had no frame at all (unreadable file).
+bool VideoSource::rewind()
+{
+    if (seq_ == round_start_) return false;
+    loop_base_ms_ += static_cast<int64_t>(static_cast<double>(seq_ - round_start_) * 1000.0 / fps_);
+    round_start_ = seq_;
+    return cap_.set(cv::CAP_PROP_POS_FRAMES, 0) || open();
+}
+
 bool VideoSource::produce()
 {
     if (cfg_.max_frames && seq_ >= cfg_.max_frames) return false;
@@ -168,6 +181,7 @@ bool VideoSource::produce()
     for (int attempt = 0;; ++attempt) {
         if (stop_requested() || interrupted_) return false;
         if (read_into_pool(p)) break;
+        if (cfg_.loop && kind_ == Kind::File && !interrupted_ && !stop_requested() && rewind()) continue;
         if (interrupted_ || kind_ != Kind::Network || attempt >= cfg_.reconnect) return false;  // end of stream
         std::fprintf(stderr, "[%s] read failed, reconnecting (%d/%d): %s\n", name().c_str(), attempt + 1, cfg_.reconnect,
                      cfg_.uri.c_str());
@@ -180,7 +194,7 @@ bool VideoSource::produce()
     p.seq = seq_++;
     p.t_capture = Clock::now();
     p.pts_ms = kind_ == Kind::File
-                   ? static_cast<int64_t>(cap_.get(cv::CAP_PROP_POS_MSEC))
+                   ? loop_base_ms_ + static_cast<int64_t>(cap_.get(cv::CAP_PROP_POS_MSEC))
                    : std::chrono::duration_cast<std::chrono::milliseconds>(p.t_capture - t0_).count();
     emit(std::move(p));
     return true;

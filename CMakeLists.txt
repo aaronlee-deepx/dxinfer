@@ -12,12 +12,24 @@ endif()
 
 option(DXINFER_BUILD_EXAMPLES "Build demo_blocking / demo_callback" ON)
 option(DXINFER_BUILD_TESTS "Build host unit tests (no NPU needed)" ON)
-set(DXRT_INSTALLED_DIR "/usr/local" CACHE PATH "dx_rt install prefix")
+# Windows: the DEEPX SDK installer sets DEEPX_SDK_DIR to the active version.
+if(WIN32 AND DEFINED ENV{DEEPX_SDK_DIR})
+  file(TO_CMAKE_PATH "$ENV{DEEPX_SDK_DIR}" DXINFER_DEFAULT_DXRT_DIR)
+else()
+  set(DXINFER_DEFAULT_DXRT_DIR "/usr/local")
+endif()
+set(DXRT_INSTALLED_DIR "${DXINFER_DEFAULT_DXRT_DIR}" CACHE PATH "dx_rt install prefix")
 
-if(MSVC)                              # portable warning flags (Windows build is a later project)
-  add_compile_options(/W4)
+if(MSVC)
+  add_compile_options(/W4 /utf-8 /wd4127)  # 4127: constant conditions, normal in CHECK(sizeof(...) == n)
+  # NOMINMAX: <windows.h> must not define min / max. getenv, fopen etc. are used on purpose.
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra)
+endif()
+if(WIN32)
+  # one folder for all programs, so the DLLs they need are copied once (see the end of this file)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 endif()
 find_package(Threads REQUIRED)
 
@@ -36,13 +48,20 @@ target_link_libraries(dxinfer_core PUBLIC Threads::Threads)
 
 # dxinfer: the inference classes on top of dxrt::InferenceEngine
 find_package(dxrt REQUIRED HINTS ${DXRT_INSTALLED_DIR})
+# dx_rt 3.x packages export dxrt::dxrt (include directory + full library path). Plain "dxrt" only
+# works when the library is on the linker's default path, which is never the case on Windows.
+if(TARGET dxrt::dxrt)
+  set(DXINFER_DXRT_TARGET dxrt::dxrt)
+else()
+  set(DXINFER_DXRT_TARGET dxrt)
+endif()
 add_library(dxinfer STATIC
   src/network.cpp
   src/inference_base.cpp
   src/blocking_inference.cpp
   src/callback_inference.cpp)
 target_include_directories(dxinfer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dxinfer PUBLIC dxinfer_core dxrt Threads::Threads)
+target_link_libraries(dxinfer PUBLIC dxinfer_core ${DXINFER_DXRT_TARGET} Threads::Threads)
 
 if(DXINFER_BUILD_EXAMPLES)
   foreach(demo demo_blocking demo_callback)
@@ -113,8 +132,89 @@ if(DXINFER_BUILD_MULTI_NET_STREAM)
   endif()
 endif()
 
+# clip_events_core: tokenizer, matching rule, settings of examples/clip_events (no dx-runtime, no OpenCV,
+# no ONNX Runtime) - host unit-tested.
+add_library(clip_events_core STATIC
+  examples/clip_events/core/clip_tokenizer.cpp
+  examples/clip_events/core/event_scorer.cpp
+  examples/clip_events/core/settings.cpp)
+target_include_directories(clip_events_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples/clip_events)
+target_include_directories(clip_events_core SYSTEM PRIVATE ${DXINFER_RAPIDJSON_DIR})
+
+# examples/clip_events: text prompts matched against live video (CLIP image encoder on the NPU, text encoder
+# on the host). Needs dxinfer_pipeline (OpenCV) and ONNX Runtime; the window needs Windows and Dear ImGui.
+option(DXINFER_BUILD_CLIP_EVENTS "Build examples/clip_events (needs OpenCV and ONNX Runtime)" ON)
+set(DXINFER_ONNXRUNTIME_DIR "" CACHE PATH "ONNX Runtime release folder (include/, lib/)")
+set(DXINFER_IMGUI_DIR "" CACHE PATH "Dear ImGui source folder")
+if(DXINFER_BUILD_CLIP_EVENTS)
+  find_path(DXINFER_ORT_INCLUDE onnxruntime_cxx_api.h HINTS ${DXINFER_ONNXRUNTIME_DIR}/include
+            PATH_SUFFIXES onnxruntime onnxruntime/core/session)
+  find_library(DXINFER_ORT_LIB onnxruntime HINTS ${DXINFER_ONNXRUNTIME_DIR}/lib)
+  if(TARGET dxinfer_pipeline AND DXINFER_ORT_INCLUDE AND DXINFER_ORT_LIB)
+    add_library(clip_events_engine STATIC
+      examples/clip_events/clip_preprocess.cpp
+      examples/clip_events/engine.cpp
+      examples/clip_events/image_encoder.cpp
+      examples/clip_events/text_encoder.cpp)
+    set_target_properties(clip_events_engine PROPERTIES CXX_STANDARD 17)
+    target_include_directories(clip_events_engine SYSTEM PRIVATE ${DXINFER_ORT_INCLUDE})
+    target_compile_definitions(clip_events_engine PUBLIC
+      CLIP_EVENTS_MODELS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples/clip_events/models")
+    target_link_libraries(clip_events_engine PUBLIC clip_events_core dxinfer_pipeline PRIVATE ${DXINFER_ORT_LIB})
+
+    add_executable(clip_events_cli examples/clip_events/cli_main.cpp)
+    target_link_libraries(clip_events_cli PRIVATE clip_events_engine)
+
+    if(WIN32 AND EXISTS "${DXINFER_IMGUI_DIR}/imgui.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples/clip_events/gui_main.cpp")
+      add_library(clip_events_imgui STATIC
+        ${DXINFER_IMGUI_DIR}/imgui.cpp ${DXINFER_IMGUI_DIR}/imgui_draw.cpp ${DXINFER_IMGUI_DIR}/imgui_tables.cpp
+        ${DXINFER_IMGUI_DIR}/imgui_widgets.cpp ${DXINFER_IMGUI_DIR}/backends/imgui_impl_win32.cpp
+        ${DXINFER_IMGUI_DIR}/backends/imgui_impl_dx11.cpp)
+      target_include_directories(clip_events_imgui SYSTEM PUBLIC ${DXINFER_IMGUI_DIR} ${DXINFER_IMGUI_DIR}/backends)
+      target_link_libraries(clip_events_imgui PUBLIC d3d11 dxgi d3dcompiler)
+
+      add_executable(clip_events WIN32
+        examples/clip_events/gui_main.cpp
+        examples/clip_events/gui_window.cpp
+        examples/clip_events/gui_platform.cpp
+        examples/clip_events/clip_events.manifest)
+      set_target_properties(clip_events PROPERTIES CXX_STANDARD 17)
+      target_compile_definitions(clip_events PRIVATE UNICODE _UNICODE)
+      target_link_options(clip_events PRIVATE /ENTRY:mainCRTStartup)  # main() without a console window
+      target_link_libraries(clip_events PRIVATE clip_events_engine clip_events_imgui
+                            mf mfplat mfuuid ole32 shell32)
+    endif()
+  else()
+    message(STATUS "clip_events skipped: OpenCV or ONNX Runtime not found (-DDXINFER_ONNXRUNTIME_DIR=...)")
+  endif()
+endif()
+
+# Windows looks for DLLs beside the program first: put OpenCV's and ONNX Runtime's there. The ONNX Runtime copy
+# matters: Windows has its own older onnxruntime.dll in System32. dxrt.dll comes from the SDK's bin folder (PATH).
+if(WIN32)
+  set(DXINFER_DLLS "")
+  if(OpenCV_FOUND)
+    file(GLOB DXINFER_OPENCV_DLLS "${OpenCV_DIR}/x64/vc16/bin/opencv_world*[0-9].dll"
+         "${OpenCV_DIR}/x64/vc16/bin/opencv_videoio_*_64.dll")
+    list(APPEND DXINFER_DLLS ${DXINFER_OPENCV_DLLS})
+  endif()
+  if(TARGET clip_events_engine)
+    list(APPEND DXINFER_DLLS ${DXINFER_ONNXRUNTIME_DIR}/lib/onnxruntime.dll)
+  endif()
+  if(DXINFER_DLLS)
+    add_custom_target(dxinfer_dlls ALL
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/bin/$<CONFIG>
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DXINFER_DLLS} ${CMAKE_BINARY_DIR}/bin/$<CONFIG>
+      VERBATIM)
+  endif()
+endif()
+
 if(DXINFER_BUILD_TESTS)
   enable_testing()
+  add_executable(test_clip_events tests/test_clip_events.cpp)
+  target_link_libraries(test_clip_events PRIVATE clip_events_core)
+  add_test(NAME test_clip_events COMMAND test_clip_events
+           ${CMAKE_CURRENT_SOURCE_DIR}/examples/clip_events/models/clip-bpe-merges.txt)
   # multi-model demo: OpenCV-free post-processing (examples/multi_model/postprocess.*)
   add_executable(test_multi_model_post tests/test_multi_model_post.cpp examples/multi_model/postprocess.cpp)
   target_include_directories(test_multi_model_post PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/multi_model)

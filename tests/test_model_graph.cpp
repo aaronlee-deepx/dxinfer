@@ -8,7 +8,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <vector>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 using namespace dxinfer;
 
@@ -18,9 +21,14 @@ std::string tmp_dir()
 {
     static std::string dir;
     if (dir.empty()) {
+#ifdef _WIN32
+        const char* t = std::getenv("TEMP");
+        dir = t ? t : ".";
+#else
         char tmpl[] = "/tmp/dxinfer_graph_XXXXXX";
         const char* d = mkdtemp(tmpl);
         dir = d ? d : "/tmp";
+#endif
     }
     return dir;
 }
@@ -28,9 +36,21 @@ std::string tmp_dir()
 void put_u32(std::string& s, uint32_t v) { for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>((v >> (8 * i)) & 0xff)); }
 void put_u64(std::string& s, uint64_t v) { for (int i = 0; i < 8; ++i) s.push_back(static_cast<char>((v >> (8 * i)) & 0xff)); }
 
+std::vector<std::string> g_written;
+
+/// Leave nothing behind in the temporary folder.
+void remove_files()
+{
+    for (const std::string& p : g_written) std::remove(p.c_str());
+#ifndef _WIN32
+    rmdir(tmp_dir().c_str());  // only succeeds when empty
+#endif
+}
+
 std::string write_file(const std::string& name, const std::string& bytes)
 {
     const std::string path = tmp_dir() + "/" + name;
+    g_written.push_back(path);
     std::ofstream(path, std::ios::binary) << bytes;
     return path;
 }
@@ -205,7 +225,7 @@ void real_models_if_present()
         "yolo26n_deepx_model/yolo26n.dxnn",
     };
     for (const char* p : paths) {
-        if (access(p, R_OK) != 0) {
+        if (!std::ifstream(p).good()) {
             std::printf("  (skip: %s not found)\n", p);
             continue;
         }
@@ -346,5 +366,6 @@ int main()
     RUN(decide_multi_npu);
     RUN(decide_unknown_warns_in_every_mode);
     RUN(after_load_checks);
+    remove_files();
     return report("test_model_graph");
 }
