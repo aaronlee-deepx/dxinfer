@@ -1,0 +1,8 @@
+# Text files are stored with LF. Shell scripts keep LF everywhere (CRLF breaks them in Linux and WSL),
+# Windows scripts keep CRLF everywhere.
+*               text=auto
+*.sh            text eol=lf
+*.yml           text eol=lf
+.github/sdk-version text eol=lf
+*.bat           text eol=crlf
+*.ps1           text eol=crlf
